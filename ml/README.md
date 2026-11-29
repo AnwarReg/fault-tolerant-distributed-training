@@ -23,6 +23,10 @@ Run everything from inside `ml/`.
 | `sweep.py` | The experiment grids (sync interval x FedAvg/DiLoCo, failure rate, stragglers, guardrails), 3 seeds each. |
 | `plot.py` | Turns sweep results into PNGs and summary tables. |
 | `test_ml.py` | Unit tests on a tiny synthetic dataset (no download). |
+| `update_format.py` | Standard-library-only file reader/writer and combine step for the coordinator. |
+| `worker_task.py` | What the real worker calls: task + model file -> update file. |
+| `test_interface.py` | Checks the stdlib combine matches the torch code. |
+| `INTERFACE.md` | The coordinator/worker contract (file format, task message, round closing). |
 
 ## Quick start
 
