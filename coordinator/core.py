@@ -19,9 +19,10 @@ class InvalidRequest(Exception):
 
 class Coordinator:
     def __init__(self, store, issuer=None, clock=time.time, round_seconds=45,
-                 heartbeat_seconds=20, required_updates=2):
+                 heartbeat_seconds=20, required_updates=2, local_mode=False):
         self.store = store
         self.issuer = issuer
+        self.local_mode = local_mode
         self.clock = clock
         self.round_seconds = round_seconds
         self.heartbeat_seconds = heartbeat_seconds
@@ -78,6 +79,28 @@ class Coordinator:
             }
             self._save(state)
             return {"worker_id": worker_id, "token": token, "expires_in_seconds": 600}
+
+    def register_local_worker(self, worker_id):
+        # Local registration replaces certificate enrollment only for a loopback demo.
+        if not self.local_mode:
+            raise InvalidRequest(404, "Local registration is disabled")
+        if not isinstance(worker_id, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", worker_id):
+            raise InvalidRequest(400, "Invalid worker_id")
+        fingerprint = f"local:{worker_id}"
+        with self.lock:
+            existing = self.state["workers"].get(worker_id)
+            if existing:
+                if existing["fingerprint"] != fingerprint:
+                    raise InvalidRequest(409, "Worker ID already enrolled")
+                return {"worker_id": worker_id, "fingerprint": fingerprint}
+            state = copy.deepcopy(self.state)
+            state["workers"][worker_id] = {
+                "fingerprint": fingerprint,
+                "last_heartbeat": 0,
+                "assigned_round": 0,
+            }
+            self._save(state)
+            return {"worker_id": worker_id, "fingerprint": fingerprint}
 
     def enroll(self, token, csr):
         if not isinstance(token, str) or not isinstance(csr, str) or len(csr) > 16384:

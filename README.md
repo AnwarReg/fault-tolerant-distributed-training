@@ -38,9 +38,20 @@ The system handles a missing worker by completing a round after a deadline. It c
 
 ## Local checks
 
-From the repository root:
+To run the dummy coordinator without GCP, start it in one terminal from the repository root:
 
-    python -m unittest discover -s coordinator -p test_core.py
+    python coordinator/app.py --local
+
+In two other terminals, run one worker each:
+
+    python worker/worker.py run --local --worker-id alice --rounds 1 --value 2
+    python worker/worker.py run --local --worker-id bob --rounds 1 --value 4
+
+The coordinator listens only on 127.0.0.1:8000 in local mode. Workers register test identities automatically. No cloud credentials, certificates, or bucket are used. The local checkpoint is state.json, ignored by Git. This mode exercises the current dummy round protocol; model-file transfer will be added after the ML update format is agreed.
+
+To run the local checks from the repository root:
+
+    python -m unittest discover -s coordinator -p "test_*.py"
     terraform -chdir=infra/foundation fmt -check
     terraform -chdir=infra/foundation validate
 
