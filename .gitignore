@@ -7,3 +7,6 @@ __pycache__/
 *.p12
 .env
 state.json
+ml/data/
+ml/results/
+*.pt
