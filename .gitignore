@@ -8,3 +8,7 @@ __pycache__/
 .env
 state.json
 state.tmp
+ml/data/
+ml/results/
+*.pt
+artifacts/

@@ -1,0 +1,116 @@
+# Coordinator / worker ML interface
+
+Proposal for how the training code plugs into the coordinator. Small messages stay in the JSON
+API; model files and updates go through storage (Cloud Storage in the cloud, a folder in local mode).
+
+## Files
+
+Both model files and update files use **safetensors**: an 8-byte length, a JSON header, then raw
+float32 values. Workers write them with torch; the coordinator reads them with
+`ml/update_format.py`, which is **standard library only**, so the VM needs no new packages.
+Copy that one file next to `coordinator/core.py`.
+
+| Object | Path (suggested) | Written by | Contents |
+| --- | --- | --- | --- |
+| Model version v | `models/v{v}.safetensors` | coordinator (v0: `python ml/worker_task.py init`) | full weights, about 1.4 MB |
+| Outer momentum | `models/v{v}.momentum.safetensors` | coordinator | DiLoCo momentum buffer, same shape as the model |
+| Worker update | `updates/r{round}/{worker_id}.safetensors` | worker | pseudo-gradient = base weights - trained weights |
+
+Each update file carries metadata strings: `worker_id`, `round_id`, `base_version`,
+`num_samples`, `train_loss`, `final_loss`, `train_seconds`.
+
+Write the model and momentum file for version v+1 **before** the checkpoint JSON points at
+v+1, so a restarted coordinator never references a missing file. Old versions can stay for
+rollback and for evaluating accuracy afterwards.
+
+## Task message (coordinator -> worker, JSON)
+
+```json
+{
+  "worker_id": "alice",
+  "round_id": 12,
+  "model_version": 11,
+  "model_url": "...v11.safetensors",
+  "update_url": "...updates/r12/alice.safetensors",
+  "shard_index": 0,
+  "num_shards": 2,
+  "shard_mode": "iid",
+  "data_seed": 0,
+  "local_steps": 50,
+  "batch_size": 64,
+  "inner_optimizer": "adamw",
+  "inner_lr": 0.001
+}
+```
+
+- Every worker downloads CIFAR-10 itself and computes its own slice from
+  `(num_shards, shard_index, shard_mode, data_seed)`, so no data is sent.
+- The coordinator assigns `shard_index` per worker ID and keeps it fixed. A rejoining worker gets
+  its old shard back. `num_shards` = expected number of workers.
+- Run-wide settings (`local_steps`, learning rate, ...) come from one experiment config on the
+  coordinator, so a whole run is described in one place.
+
+## Worker side
+
+```python
+from worker_task import WorkerTrainer
+trainer = WorkerTrainer(data_root="ml/data")            # once per process
+update_bytes, info = trainer.run_task(task, model_bytes)
+# upload update_bytes to task["update_url"], then POST /v1/result with
+# {"round_id", "model_version", "update_url", "num_samples", "train_loss"}
+```
+
+The trainer keeps its optimizer state between rounds. A restarted worker starts a new one. That is
+the rejoin path: it downloads the latest model, gets its old shard, and starts with a fresh optimizer.
+
+## Coordinator side: closing a round
+
+When `expected_workers` results are in, or the deadline passes, with at least one result:
+
+```python
+import update_format as uf
+model, _ = uf.read_file(model_bytes)                    # current version v
+accepted, rejected, norms = [], {}, {}
+for result in results:
+    tensors, meta = uf.read_file(download(result["update_url"]))
+    reason = uf.check_update(tensors, meta, model, current_version=v)   # stale / NaN / shape
+    if reason:
+        rejected[meta.get("worker_id")] = reason
+        continue
+    norms[meta["worker_id"]] = uf.norm(tensors)
+    accepted.append((meta["worker_id"], tensors, int(meta["num_samples"])))
+rejected |= uf.screen_norms(norms, history=recent_accepted_norms)   # > 10x median
+accepted = [a for a in accepted if a[0] not in rejected]
+if accepted:
+    new_model, new_momentum = uf.combine(model, [(t, n) for _, t, n in accepted],
+                                         momentum, outer="nesterov")
+    # upload v+1 model + momentum, then save checkpoint JSON with version v+1
+```
+
+If every update was rejected, close the round without a new version; the next round retrains from v.
+`outer="nesterov"` is DiLoCo (lr 0.7, momentum 0.9). `outer="avg"` is plain averaging (FedAvg).
+These go in the experiment config. Default to nesterov with `local_steps` >= 10; use avg for H=1.
+
+Cost: about 0.25 s per round for 2 workers in pure Python, fine for H >= 10.
+
+## Checkpoint JSON additions
+
+`model_version`, `momentum` file path, `recent_accepted_norms` (last 50), `recent_losses` (last 5),
+`shard_assignments` {worker_id: index}, and the experiment config.
+
+## Rollback (later)
+
+After each round, take the `num_samples`-weighted mean of the accepted updates' `train_loss`. If
+it is non-finite or more than 1.5x the lowest of the last 5 rounds, go back to the previous model
+version and momentum file. Same rule as `guardrails.LossSpikeMonitor`; no torch needed.
+
+## Evaluation
+
+The coordinator does not compute test accuracy. A script on a laptop (Taha) reads saved model
+versions and evaluates them, during or after a run.
+
+## Settings we need to agree on
+
+- `expected_workers` 2, `round_deadline_seconds`: about 3x a normal round
+  (50 steps on a 4060 is a few seconds, plus transfer). Measure, then set.
+- Max staleness 0 for now: updates must be trained from the current version.
