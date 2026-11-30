@@ -76,12 +76,18 @@ resource "google_compute_instance" "coordinator" {
   metadata = {
     enable-oslogin = "TRUE"
     startup-script = templatefile("${path.module}/startup.sh.tftpl", {
-      app_b64     = filebase64("${path.module}/../../coordinator/app.py")
-      core_b64    = filebase64("${path.module}/../../coordinator/core.py")
-      gcp_b64     = filebase64("${path.module}/../../coordinator/gcp.py")
-      service_b64 = filebase64("${path.module}/../../coordinator/training-coordinator.service")
-      bucket      = google_storage_bucket.training_artifacts.name
-      ca_pool     = var.enable_edge ? google_privateca_ca_pool.workers[0].id : ""
+      app_b64          = filebase64("${path.module}/../../coordinator/app.py")
+      core_b64         = filebase64("${path.module}/../../coordinator/core.py")
+      gcp_b64          = filebase64("${path.module}/../../coordinator/gcp.py")
+      format_b64       = filebase64("${path.module}/../../coordinator/update_format.py")
+      service_b64      = filebase64("${path.module}/../../coordinator/training-coordinator.service")
+      bucket           = google_storage_bucket.training_artifacts.name
+      ca_pool          = var.enable_edge ? google_privateca_ca_pool.workers[0].id : ""
+      training_mode    = var.enable_ml_training ? "ml" : "dummy"
+      worker_base_url  = var.enable_edge ? "https://${google_compute_global_address.worker_edge.address}" : ""
+      round_seconds    = var.round_seconds
+      required_updates = var.required_updates
+      local_steps      = var.local_steps
     })
   }
 }

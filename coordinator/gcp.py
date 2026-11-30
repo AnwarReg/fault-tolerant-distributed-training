@@ -51,6 +51,38 @@ class GcsStore:
         cloud_request(url, method="POST", data=json.dumps(state).encode("utf-8"))
 
 
+class GcsArtifacts:
+    def __init__(self, bucket):
+        self.bucket = bucket
+
+    def read(self, name):
+        # Object storage keeps model files available after the VM restarts.
+        url = (f"https://storage.googleapis.com/storage/v1/b/{quote(self.bucket)}/o/"
+               f"{quote(name, safe='')}?alt=media")
+        return cloud_request(url)
+
+    def write(self, name, data):
+        query = urlencode({"uploadType": "media", "name": name})
+        url = f"https://storage.googleapis.com/upload/storage/v1/b/{quote(self.bucket)}/o?{query}"
+        cloud_request(url, method="POST", data=data, content_type="application/octet-stream")
+
+
+class LocalArtifacts:
+    def __init__(self, root):
+        self.root = Path(root)
+
+    def read(self, name):
+        return (self.root / name).read_bytes()
+
+    def write(self, name, data):
+        # An atomic replace makes a version visible only after its upload finishes.
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_name(path.name + ".tmp")
+        temporary.write_bytes(data)
+        os.replace(temporary, path)
+
+
 class LocalStore:
     def __init__(self, path):
         self.path = Path(path)

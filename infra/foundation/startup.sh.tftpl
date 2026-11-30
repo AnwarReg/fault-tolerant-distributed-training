@@ -6,6 +6,7 @@ install -d -m 0755 /opt/training-coordinator /var/lib/training-coordinator
 echo '${app_b64}' | base64 -d > /opt/training-coordinator/app.py
 echo '${core_b64}' | base64 -d > /opt/training-coordinator/core.py
 echo '${gcp_b64}' | base64 -d > /opt/training-coordinator/gcp.py
+echo '${format_b64}' | base64 -d > /opt/training-coordinator/update_format.py
 echo '${service_b64}' | base64 -d > /etc/systemd/system/training-coordinator.service
 chmod 0644 /opt/training-coordinator/*.py /etc/systemd/system/training-coordinator.service
 
@@ -13,6 +14,11 @@ chmod 0644 /opt/training-coordinator/*.py /etc/systemd/system/training-coordinat
 cat > /etc/training-coordinator.env <<'ENV'
 ARTIFACT_BUCKET=${bucket}
 CA_POOL=${ca_pool}
+TRAINING_MODE=${training_mode}
+WORKER_BASE_URL=${worker_base_url}
+ROUND_SECONDS=${round_seconds}
+REQUIRED_UPDATES=${required_updates}
+LOCAL_STEPS=${local_steps}
 ENV
 chmod 0644 /etc/training-coordinator.env
 systemctl daemon-reload

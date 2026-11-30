@@ -8,6 +8,16 @@ import secrets
 import ssl
 import threading
 import time
+from urllib.error import HTTPError
+
+import update_format as uf
+
+
+DEFAULT_ML_CONFIG = {
+    "num_shards": 2, "shard_mode": "iid", "data_seed": 0,
+    "local_steps": 50, "batch_size": 64, "inner_optimizer": "adamw",
+    "inner_lr": 0.001, "weight_decay": 0.0, "dirichlet_alpha": 0.5,
+}
 
 
 class InvalidRequest(Exception):
@@ -19,7 +29,8 @@ class InvalidRequest(Exception):
 
 class Coordinator:
     def __init__(self, store, issuer=None, clock=time.time, round_seconds=45,
-                 heartbeat_seconds=20, required_updates=2, local_mode=False):
+                 heartbeat_seconds=20, required_updates=2, local_mode=False,
+                 artifacts=None, ml_config=None, worker_base_url=""):
         self.store = store
         self.issuer = issuer
         self.local_mode = local_mode
@@ -27,6 +38,9 @@ class Coordinator:
         self.round_seconds = round_seconds
         self.heartbeat_seconds = heartbeat_seconds
         self.required_updates = required_updates
+        self.artifacts = artifacts
+        self.ml_config = {**DEFAULT_ML_CONFIG, **(ml_config or {})}
+        self.worker_base_url = worker_base_url.rstrip("/")
         self.lock = threading.RLock()
         self.state = store.load() or {
             "round_id": 1,
@@ -38,6 +52,15 @@ class Coordinator:
             "last_aggregate": None,
             "last_round_workers": [],
         }
+        if artifacts:
+            # Keep the version separate from the round: a rejected round creates no model.
+            self.state.setdefault("model_version", 0)
+            self.state.setdefault("momentum_path", None)
+            self.state.setdefault("recent_accepted_norms", [])
+            self.state.setdefault("shard_assignments", {})
+            self.state.setdefault("last_rejected", {})
+            self.state.setdefault("experiment", self.ml_config)
+            self.ml_config = self.state["experiment"]
 
     def _save(self, new_state):
         # Publish a transition only after durable storage acknowledges it.
@@ -51,6 +74,8 @@ class Coordinator:
         raise InvalidRequest(403, "Unknown worker certificate")
 
     def _finish_round(self, state, now):
+        if self.artifacts:
+            return self._finish_ml_round(state, now)
         updates = list(state["updates"].values())
         if not updates:
             state["round_started"] = now
@@ -64,6 +89,64 @@ class Coordinator:
         state["round_id"] += 1
         state["round_started"] = now
         state["updates"] = {}
+
+    def _finish_ml_round(self, state, now):
+        # Read only update paths chosen by the coordinator, never a URL from a worker.
+        version = state["model_version"]
+        model, _ = uf.read_file(self.artifacts.read(f"models/v{version}.safetensors"))
+        accepted, rejected, norms = [], {}, {}
+        for worker_id, entry in state["updates"].items():
+            try:
+                tensors, metadata = uf.read_file(self.artifacts.read(entry["path"]))
+                if metadata.get("worker_id") != worker_id or metadata.get("round_id") != str(state["round_id"]):
+                    reason = "worker or round metadata mismatch"
+                else:
+                    reason = uf.check_update(tensors, metadata, model, version)
+                if reason:
+                    rejected[worker_id] = reason
+                else:
+                    norms[worker_id] = uf.norm(tensors)
+                    accepted.append((worker_id, tensors, int(metadata["num_samples"])))
+            except (ValueError, KeyError, TypeError, OverflowError) as exc:
+                rejected[worker_id] = f"invalid update: {exc}"
+        rejected.update(uf.screen_norms(norms, state["recent_accepted_norms"]))
+        accepted = [entry for entry in accepted if entry[0] not in rejected]
+
+        if accepted:
+            momentum = (uf.read_file(self.artifacts.read(state["momentum_path"]))[0]
+                        if state["momentum_path"] else None)
+            outer = "avg" if self.ml_config["local_steps"] == 1 else "nesterov"
+            new_model, new_momentum = uf.combine(
+                model, [(tensors, samples) for _, tensors, samples in accepted],
+                momentum, outer=outer,
+            )
+            next_version = version + 1
+            self.artifacts.write(f"models/v{next_version}.safetensors", uf.write_file(new_model))
+            momentum_path = None
+            if new_momentum:
+                momentum_path = f"models/v{next_version}.momentum.safetensors"
+                self.artifacts.write(momentum_path, uf.write_file(new_momentum))
+            # The checkpoint changes only after both version files are durable.
+            state["model_version"] = next_version
+            state["momentum_path"] = momentum_path
+            state["recent_accepted_norms"] = (
+                state["recent_accepted_norms"] + [norms[worker_id] for worker_id, _, _ in accepted]
+            )[-50:]
+        state["last_rejected"] = rejected
+        state["last_round_workers"] = list(state["updates"])
+        state["completed_rounds"] += 1
+        state["round_id"] += 1
+        state["round_started"] = now
+        state["updates"] = {}
+
+    def _assign_shard(self, state, worker_id):
+        # A rejoining worker keeps its original data slice.
+        assignments = state["shard_assignments"]
+        if worker_id not in assignments:
+            if len(assignments) >= self.ml_config["num_shards"]:
+                raise InvalidRequest(409, "All training shards are assigned")
+            assignments[worker_id] = len(assignments)
+        return assignments[worker_id]
 
     def create_invitation(self, worker_id):
         if not isinstance(worker_id, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", worker_id):
@@ -99,6 +182,8 @@ class Coordinator:
                 "last_heartbeat": 0,
                 "assigned_round": 0,
             }
+            if self.artifacts:
+                self._assign_shard(state, worker_id)
             self._save(state)
             return {"worker_id": worker_id, "fingerprint": fingerprint}
 
@@ -128,6 +213,8 @@ class Coordinator:
                 "last_heartbeat": 0,
                 "assigned_round": 0,
             }
+            if self.artifacts:
+                self._assign_shard(state, worker_id)
             self._save(state)
             return {"worker_id": worker_id, "certificate": certificate, "chain": chain}
 
@@ -140,13 +227,85 @@ class Coordinator:
                 self._finish_round(state, now)
             worker["last_heartbeat"] = now
             worker["assigned_round"] = state["round_id"]
+            shard_index = self._assign_shard(state, worker_id) if self.artifacts else None
             self._save(state)
-            return {
+            task = {
                 "worker_id": worker_id,
                 "round_id": state["round_id"],
-                "model_version": state["round_id"] - 1,
-                "task": "dummy-training",
+                "model_version": state["model_version"] if self.artifacts else state["round_id"] - 1,
             }
+            if self.artifacts:
+                task.update(self.ml_config)
+                task["shard_index"] = shard_index
+                task["model_url"] = f"{self.worker_base_url}/v1/model/{task['model_version']}"
+                task["update_url"] = f"{self.worker_base_url}/v1/update/{task['round_id']}"
+            else:
+                task["task"] = "dummy-training"
+            return task
+
+    def model_bytes(self, fingerprint, version):
+        if not self.artifacts:
+            raise InvalidRequest(404, "Model files are disabled")
+        with self.lock:
+            self._worker(self.state, fingerprint)
+            if version != self.state["model_version"]:
+                raise InvalidRequest(409, "Model version is no longer current")
+            return self.artifacts.read(f"models/v{version}.safetensors")
+
+    def upload_update(self, fingerprint, round_id, data):
+        if not self.artifacts:
+            raise InvalidRequest(404, "Model updates are disabled")
+        with self.lock:
+            worker_id, worker = self._worker(self.state, fingerprint)
+            if round_id != self.state["round_id"] or worker["assigned_round"] != round_id:
+                raise InvalidRequest(409, "Worker has no current assignment")
+            if worker_id in self.state["updates"]:
+                raise InvalidRequest(409, "Update already submitted")
+            try:
+                _, metadata = uf.read_file(data)
+            except (ValueError, KeyError, TypeError) as exc:
+                raise InvalidRequest(400, f"Invalid model update: {exc}") from exc
+            if (metadata.get("worker_id") != worker_id or
+                    metadata.get("round_id") != str(round_id) or
+                    metadata.get("base_version") != str(self.state["model_version"])):
+                raise InvalidRequest(400, "Update identity, round, or model version mismatch")
+            path = f"updates/r{round_id}/{worker_id}.safetensors"
+            self.artifacts.write(path, data)
+            return {"status": "uploaded", "path": path}
+
+    def submit_ml(self, fingerprint, payload):
+        if not self.artifacts:
+            raise InvalidRequest(404, "Model updates are disabled")
+        try:
+            round_id = int(payload["round_id"])
+            version = int(payload["model_version"])
+        except (KeyError, TypeError, ValueError) as exc:
+            raise InvalidRequest(400, "round_id and model_version are required") from exc
+        with self.lock:
+            state = copy.deepcopy(self.state)
+            worker_id, worker = self._worker(state, fingerprint)
+            if round_id == state["round_id"] - 1 and worker_id in state["last_round_workers"]:
+                return {"status": "duplicate", "round_id": round_id}
+            if (round_id != state["round_id"] or version != state["model_version"] or
+                    worker["assigned_round"] != round_id):
+                raise InvalidRequest(409, "Update belongs to a stale assignment")
+            if worker_id in state["updates"]:
+                return {"status": "duplicate", "round_id": round_id}
+            path = f"updates/r{round_id}/{worker_id}.safetensors"
+            try:
+                self.artifacts.read(path)
+            except (FileNotFoundError, HTTPError) as exc:
+                if isinstance(exc, HTTPError) and exc.code != 404:
+                    raise
+                raise InvalidRequest(400, "Upload the update file first") from exc
+            state["updates"][worker_id] = {"path": path}
+            worker["last_heartbeat"] = self.clock()
+            if len(state["updates"]) >= self.required_updates or (
+                self.clock() - state["round_started"] >= self.round_seconds
+            ):
+                self._finish_round(state, self.clock())
+            self._save(state)
+            return {"status": "accepted", "round_id": round_id}
 
     def heartbeat(self, fingerprint):
         with self.lock:
@@ -197,4 +356,6 @@ class Coordinator:
                 ),
                 "pending_updates": len(self.state["updates"]),
                 "last_aggregate": self.state["last_aggregate"],
+                "model_version": self.state.get("model_version"),
+                "last_rejected": self.state.get("last_rejected", {}),
             }

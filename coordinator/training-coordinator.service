@@ -1,5 +1,5 @@
 [Unit]
-Description=Distributed training dummy coordinator
+Description=Distributed training coordinator
 After=network.target
 
 [Service]

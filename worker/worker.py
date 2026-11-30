@@ -1,12 +1,14 @@
-"""Enroll a dummy worker and submit a deterministic placeholder update."""
+"""Enroll a worker and run either a local ML task or the dummy smoke test."""
 
 import argparse
 import json
 import os
 import ssl
 import subprocess
+import sys
 import time
 from pathlib import Path
+from threading import Event, Thread
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlparse
 from urllib.request import Request, urlopen
@@ -29,6 +31,23 @@ def request_json(url, context, path, payload=None, extra_headers=None):
             if attempt == 7:
                 raise
         # A VM restart or brief load balancer outage should not abort training.
+        time.sleep(min(2 ** attempt, 10))
+
+
+def request_bytes(address, context, headers, data=None):
+    # Model and update files are binary; they never enter the small JSON API.
+    request = Request(address, data=data, headers=headers,
+                      method="PUT" if data is not None else "GET")
+    for attempt in range(8):
+        try:
+            with urlopen(request, context=context, timeout=60) as response:
+                return response.read()
+        except HTTPError as exc:
+            if exc.code not in (502, 503, 504) or attempt == 7:
+                raise
+        except (URLError, TimeoutError):
+            if attempt == 7:
+                raise
         time.sleep(min(2 ** attempt, 10))
 
 
@@ -72,6 +91,11 @@ def run(args):
         context = ssl.create_default_context(cafile=args.server_cert)
         context.load_cert_chain(args.cert, args.key)
         headers = {}
+    if args.ml:
+        # Keep one trainer per worker process so its optimizer state survives rounds.
+        sys.path.insert(0, str(Path(args.ml_dir).resolve()))
+        from worker_task import WorkerTrainer
+        trainer = WorkerTrainer(data_root=args.data_root)
     previous_round = 0
     for _ in range(args.rounds):
         # A worker can finish before the other workers; keep checking until a new round opens.
@@ -82,6 +106,42 @@ def run(args):
             request_json(url, context, "/v1/heartbeat", {}, headers)
             time.sleep(3)
         print("Task:", task)
+        if args.ml:
+            stop = Event()
+
+            def keep_alive():
+                # A long training step still looks alive to the coordinator.
+                while not stop.wait(10):
+                    try:
+                        request_json(url, context, "/v1/heartbeat", {}, headers)
+                    except (HTTPError, URLError, TimeoutError):
+                        pass
+
+            heartbeat = Thread(target=keep_alive, daemon=True)
+            heartbeat.start()
+            try:
+                model = request_bytes(task["model_url"], context, headers)
+                update, info = trainer.run_task(task, model)
+                request_bytes(task["update_url"], context,
+                              {**headers, "Content-Type": "application/octet-stream"}, update)
+                result = request_json(url, context, "/v1/result", {
+                    "round_id": task["round_id"],
+                    "model_version": task["model_version"],
+                    "num_samples": info["num_samples"],
+                    "train_loss": info["train_loss"],
+                }, headers)
+                print("Result:", result)
+            except HTTPError as exc:
+                if exc.code != 409:
+                    raise
+                # A skipped round should not carry its local optimizer state forward.
+                trainer.optimizer_state = None
+                print("Round changed while training; fetching a fresh task")
+            finally:
+                stop.set()
+                heartbeat.join(timeout=1)
+            previous_round = task["round_id"]
+            continue
         remaining = args.work_seconds
         while remaining > 0:
             interval = min(remaining, 10)
@@ -116,6 +176,9 @@ def main():
             command.add_argument("--work-seconds", type=float, default=2)
             command.add_argument("--value", type=float, default=1.0)
             command.add_argument("--weight", type=int, default=1)
+            command.add_argument("--ml", action="store_true", help="Train using ml/worker_task.py")
+            command.add_argument("--ml-dir", default="ml", help="Directory containing worker_task.py")
+            command.add_argument("--data-root", default="ml/data", help="CIFAR-10 cache directory")
     args = parser.parse_args()
     # Enforce cloud credentials only for the commands that actually use mTLS.
     if args.command == "enroll" or not args.local:

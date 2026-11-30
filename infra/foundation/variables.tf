@@ -32,6 +32,35 @@ variable "machine_type" {
   default     = "e2-small"
 }
 
+variable "enable_ml_training" {
+  description = "Enable safetensors model/update transfer after uploading models/v0.safetensors."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.enable_ml_training || var.enable_edge
+    error_message = "ML training requires the HTTPS worker edge."
+  }
+}
+
+variable "round_seconds" {
+  description = "Maximum seconds to wait for worker updates in an ML round."
+  type        = number
+  default     = 45
+}
+
+variable "required_updates" {
+  description = "Expected worker count and number of CIFAR-10 shards."
+  type        = number
+  default     = 2
+}
+
+variable "local_steps" {
+  description = "Training steps per worker before syncing."
+  type        = number
+  default     = 50
+}
+
 variable "enable_edge" {
   description = "Create the public HTTPS load balancer and worker CA after uploading the IP certificate."
   type        = bool
