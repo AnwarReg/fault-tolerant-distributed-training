@@ -78,10 +78,11 @@ resource "google_compute_instance" "worker" {
   metadata = {
     enable-oslogin = "TRUE"
     startup-script = templatefile("${path.module}/worker-startup.sh.tftpl", {
-      worker_id     = each.key
-      edge_ip       = google_compute_global_address.worker_edge.address
-      worker_rounds = var.worker_rounds
-      worker_b64    = filebase64("${path.module}/../../worker/worker.py")
+      worker_id       = each.key
+      edge_ip         = google_compute_global_address.worker_edge.address
+      worker_rounds   = var.worker_rounds
+      worker_b64      = filebase64("${path.module}/../../worker/worker.py")
+      server_cert_b64 = base64encode(var.worker_server_certificate_pem)
       ml_files_b64 = {
         for filename in ["worker_task.py", "aggregate.py", "data.py", "model.py", "train.py"] :
         filename => filebase64("${path.module}/../../ml/${filename}")

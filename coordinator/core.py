@@ -30,7 +30,7 @@ class InvalidRequest(Exception):
 class Coordinator:
     def __init__(self, store, issuer=None, clock=time.time, round_seconds=45,
                  heartbeat_seconds=20, required_updates=2, local_mode=False,
-                 artifacts=None, ml_config=None, worker_base_url=""):
+                 artifacts=None, ml_config=None, worker_base_url="", vm_verifier=None):
         self.store = store
         self.issuer = issuer
         self.local_mode = local_mode
@@ -41,6 +41,7 @@ class Coordinator:
         self.artifacts = artifacts
         self.ml_config = {**DEFAULT_ML_CONFIG, **(ml_config or {})}
         self.worker_base_url = worker_base_url.rstrip("/")
+        self.vm_verifier = vm_verifier
         self.lock = threading.RLock()
         self.state = store.load() or {
             "round_id": 1,
@@ -215,6 +216,36 @@ class Coordinator:
             }
             if self.artifacts:
                 self._assign_shard(state, worker_id)
+            self._save(state)
+            return {"worker_id": worker_id, "certificate": certificate, "chain": chain}
+
+    def enroll_cloud_worker(self, worker_id, identity_token, csr):
+        # Google signs the VM identity; only the two expected instances may join automatically.
+        if worker_id not in ("worker-a", "worker-b") or not isinstance(csr, str) or len(csr) > 16384:
+            raise InvalidRequest(400, "Invalid cloud worker enrollment")
+        if "-----BEGIN CERTIFICATE REQUEST-----" not in csr:
+            raise InvalidRequest(400, "CSR must be PEM encoded")
+        if self.issuer is None or self.vm_verifier is None:
+            raise InvalidRequest(503, "Cloud enrollment is not configured")
+        try:
+            vm_instance_id = self.vm_verifier.verify(identity_token, worker_id)
+        except ValueError as exc:
+            raise InvalidRequest(403, "VM identity was not accepted") from exc
+        with self.lock:
+            state = copy.deepcopy(self.state)
+            if self.artifacts:
+                self._assign_shard(state, worker_id)
+            certificate, chain = self.issuer.sign(csr)
+            fingerprint = base64.b64encode(hashlib.sha256(
+                ssl.PEM_cert_to_DER_cert(certificate)
+            ).digest()).decode("ascii")
+            # Re-enrollment rotates a certificate after expiry or VM replacement.
+            state["workers"][worker_id] = {
+                "fingerprint": fingerprint,
+                "vm_instance_id": vm_instance_id,
+                "last_heartbeat": 0,
+                "assigned_round": 0,
+            }
             self._save(state)
             return {"worker_id": worker_id, "certificate": certificate, "chain": chain}
 

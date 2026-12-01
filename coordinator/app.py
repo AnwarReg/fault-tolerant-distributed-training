@@ -10,6 +10,7 @@ from threading import Event, Thread
 
 from core import Coordinator, InvalidRequest
 from gcp import CertificateIssuer, GcsArtifacts, GcsStore, LocalArtifacts, LocalStore
+from vm_identity import GoogleVmIdentityVerifier
 
 
 def make_handler(coordinator, role):
@@ -94,6 +95,10 @@ def make_handler(coordinator, role):
                     result = coordinator.register_local_worker(payload.get("worker_id"))
                 elif role == "enrollment" and self.path == "/enroll":
                     result = coordinator.enroll(payload.get("token"), payload.get("csr"))
+                elif role == "enrollment" and self.path == "/enroll-cloud":
+                    result = coordinator.enroll_cloud_worker(
+                        payload.get("worker_id"), payload.get("identity_token"), payload.get("csr"),
+                    )
                 elif role in ("worker", "local") and self.path == "/v1/heartbeat":
                     result = coordinator.heartbeat(self.worker_identity())
                 elif role in ("worker", "local") and self.path == "/v1/result":
@@ -165,6 +170,11 @@ def main(argv=None):
         store = GcsStore(bucket) if bucket else LocalStore(os.getenv("LOCAL_STATE_FILE", "state.json"))
         ca_pool = os.getenv("CA_POOL")
         issuer = CertificateIssuer(ca_pool) if ca_pool else None
+        vm_identity = [os.getenv(name, "") for name in (
+            "CLOUD_WORKER_AUDIENCE", "CLOUD_WORKER_PROJECT", "CLOUD_WORKER_ZONE",
+            "CLOUD_WORKER_SERVICE_ACCOUNT",
+        )]
+        vm_verifier = GoogleVmIdentityVerifier(*vm_identity) if all(vm_identity) else None
         ml_enabled = os.getenv("TRAINING_MODE") == "ml"
         artifacts = GcsArtifacts(bucket) if ml_enabled and bucket else None
         coordinator = Coordinator(
@@ -174,6 +184,7 @@ def main(argv=None):
             worker_base_url=os.getenv("WORKER_BASE_URL", ""),
             round_seconds=int(os.getenv("ROUND_SECONDS", "45")),
             required_updates=int(os.getenv("REQUIRED_UPDATES", "2")),
+            vm_verifier=vm_verifier,
         )
         listeners = [
             ("worker", "0.0.0.0", 8000),

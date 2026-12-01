@@ -7,7 +7,9 @@ install -d -m 0755 /opt/training-worker /opt/training-worker/ml
 install -d -o trainingworker -g trainingworker -m 0750 /var/lib/training-worker /var/lib/training-worker/credentials
 install -d -m 0755 /etc/training-worker
 printf '%s\n' '${edge_ip}' > /etc/training-worker/edge-ip
+printf '%s' '${server_cert_b64}' | base64 -d > /etc/training-worker/server.crt
 chmod 0644 /etc/training-worker/edge-ip
+chmod 0644 /etc/training-worker/server.crt
 printf '%s' '${worker_b64}' | base64 -d > /opt/training-worker/worker.py
 %{ for filename, encoded in ml_files_b64 ~}
 printf '%s' '${encoded}' | base64 -d > /opt/training-worker/ml/${filename}
@@ -17,27 +19,25 @@ chmod 0644 /opt/training-worker/worker.py /opt/training-worker/ml/*.py
 # Install CPU-only PyTorch once; reboots keep the existing virtual environment.
 if [ ! -f /opt/training-worker/.dependencies-ready ]; then
   apt-get update
-  DEBIAN_FRONTEND=noninteractive apt-get install -y python3-venv ca-certificates
+  DEBIAN_FRONTEND=noninteractive apt-get install -y python3-venv ca-certificates openssl
   python3 -m venv /opt/training-worker/venv
   /opt/training-worker/venv/bin/pip install --index-url https://download.pytorch.org/whl/cpu torch
   /opt/training-worker/venv/bin/pip install numpy safetensors
   touch /opt/training-worker/.dependencies-ready
 fi
 
-# Enrollment supplies the public server certificate and this VM's own client key/cert.
+# The service enrolls on first start and renews when its client certificate expires.
 cat > /etc/systemd/system/training-worker.service <<'UNIT'
 [Unit]
 Description=Distributed training CPU worker ${worker_id}
 Wants=network-online.target
 After=network-online.target
-ConditionPathExists=/etc/training-worker/server.crt
-ConditionPathExists=/var/lib/training-worker/credentials/worker.crt
-ConditionPathExists=/var/lib/training-worker/credentials/worker.key
 
 [Service]
 User=trainingworker
 WorkingDirectory=/var/lib/training-worker
 Environment=PYTHONUNBUFFERED=1
+ExecStartPre=/opt/training-worker/venv/bin/python /opt/training-worker/worker.py enroll-cloud --url https://${edge_ip}:8443 --server-cert /etc/training-worker/server.crt --cert /var/lib/training-worker/credentials/worker.crt --key /var/lib/training-worker/credentials/worker.key --worker-id ${worker_id}
 ExecStart=/opt/training-worker/venv/bin/python /opt/training-worker/worker.py run --url https://${edge_ip} --server-cert /etc/training-worker/server.crt --cert /var/lib/training-worker/credentials/worker.crt --key /var/lib/training-worker/credentials/worker.key --worker-id ${worker_id} --rounds ${worker_rounds} --ml --ml-dir /opt/training-worker/ml --data-root /var/lib/training-worker/data
 Restart=on-failure
 RestartSec=10
@@ -52,6 +52,4 @@ UNIT
 chmod 0644 /etc/systemd/system/training-worker.service
 systemctl daemon-reload
 systemctl enable training-worker.service
-if [ -f /etc/training-worker/server.crt ] && [ -f /var/lib/training-worker/credentials/worker.crt ] && [ -f /var/lib/training-worker/credentials/worker.key ]; then
-  systemctl restart training-worker.service
-fi
+systemctl restart training-worker.service

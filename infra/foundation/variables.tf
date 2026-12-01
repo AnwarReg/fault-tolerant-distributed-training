@@ -89,6 +89,17 @@ variable "worker_rounds" {
   }
 }
 
+variable "worker_server_certificate_pem" {
+  description = "Public HTTPS server certificate distributed to cloud workers for IP-based TLS verification."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = !var.enable_cloud_workers || can(regex("-----BEGIN CERTIFICATE-----", var.worker_server_certificate_pem))
+    error_message = "Set worker_server_certificate_pem to the public server certificate when enabling workers."
+  }
+}
+
 variable "worker_subnet_cidr" {
   description = "Private IPv4 range for cloud training workers."
   type        = string

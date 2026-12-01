@@ -1,6 +1,6 @@
 # Terraform: cloud foundation and worker edge
 
-The foundation now defines a reserved public IP, HTTPS load balancer, worker mTLS, Google CA Service, boot-time coordinator installation, and two optional private CPU worker VMs with Cloud NAT. See DEPLOY.md for the staged apply and demo commands. The original first-milestone notes below explain why the state bucket and private VM were created separately.
+The foundation now defines a reserved public IP, HTTPS load balancer, worker mTLS, Google CA Service, boot-time coordinator installation, and two optional private CPU worker VMs with Cloud NAT. Cloud worker VMs enroll themselves at startup using Google-signed VM identity tokens; laptop workers still use invitations. See DEPLOY.md for the staged apply and demo commands. The original first-milestone notes below explain why the state bucket and private VM were created separately.
 
 The first milestone created a custom VPC, regional subnet, private coordinator VM, VM service account, model-artifact bucket, and SSH firewall rule restricted to IAP. The service account can manage objects in the model-artifact bucket. The later edge stage adds the public load balancer and narrowly scoped certificate-request permission.
 

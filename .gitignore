@@ -12,3 +12,4 @@ ml/data/
 ml/results/
 *.pt
 artifacts/
+infra/foundation/.local/

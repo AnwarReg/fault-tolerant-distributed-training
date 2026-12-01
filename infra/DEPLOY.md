@@ -79,31 +79,26 @@ First complete stages 1–3, then generate the initial model on a machine with T
     $projectId = gcloud config get-value project
     $artifactBucket = terraform output -raw artifact_bucket_name
     gcloud storage cp .local/v0.safetensors "gs://$artifactBucket/models/v0.safetensors"
+    $env:TF_VAR_worker_server_certificate_pem = Get-Content .local/server.crt -Raw
     terraform plan -var="project_id=$projectId" -var="artifact_bucket_name=$artifactBucket" -var="enable_edge=true" -var="server_certificate_name=training-server-ip" -var="enable_ml_training=true" -var="enable_cloud_workers=true" -var="local_steps=1" -var="round_seconds=180" -var="worker_rounds=2" -out=workers.tfplan
     terraform apply workers.tfplan
+    Remove-Item Env:TF_VAR_worker_server_certificate_pem
     gcloud compute instances reset training-coordinator --zone=us-east1-b --project=$projectId
     terraform output cloud_worker_names
 
 The example uses one local training step and two rounds per worker for a short first run. Set `worker_rounds=0` only when you want the service to keep training until you stop it. Adjust the deadline after measuring CPU round time. Generate `.local/v0.safetensors` with `python ../../ml/worker_task.py init --out .local/v0.safetensors` if the current computer has `torch` and `safetensors`, or copy the file from Taha's machine. The ML experiment configuration is saved in `state/coordinator.json` on first use; use a fresh checkpoint for a separate experiment. Review the Terraform plan before applying, especially any existing VM replacement.
 
-Terraform creates `training-worker-a` and `training-worker-b`, a private worker subnet, Cloud NAT, IAP-only SSH, a worker service account with no artifact-bucket role, and systemd services. The startup script installs CPU-only PyTorch, NumPy, and safetensors on each worker. This can take several minutes; check startup logs before enrollment. The services wait for certificates and begin training only after enrollment.
+Terraform creates `training-worker-a` and `training-worker-b`, a private worker subnet, Cloud NAT, IAP-only SSH, a worker service account with no artifact-bucket role, and systemd services. The startup script installs CPU-only PyTorch, NumPy, and safetensors on each worker. This can take several minutes.
 
-Create one invitation on the coordinator for `worker-a` and one for `worker-b` using the admin command above. The tokens expire after ten minutes. Copy the public HTTPS server certificate to each worker through IAP; never copy `server.key`:
+Each worker service enrolls automatically on its first start. It obtains a Google-signed VM identity token from its metadata server and creates a private key on that VM. The coordinator verifies the token's signature, project, zone, VM name, service account, and audience before asking CA Service to sign the certificate. It records the certificate fingerprint in the checkpoint. Later boots reuse the certificate while valid; renewal or VM replacement uses a fresh VM identity token and rotates the registered fingerprint. The public `server.crt` is embedded in the worker startup script; `server.key` stays on the machine that created the load balancer certificate.
 
-    gcloud compute scp .local/server.crt training-worker-a:~/server.crt --zone=us-east1-b --project=$projectId --tunnel-through-iap
+The coordinator metadata update may need the reset shown above before its new enrollment route is active. Workers retry service startup after transient failures. Inspect either worker through IAP:
+
     gcloud compute ssh training-worker-a --zone=us-east1-b --project=$projectId --tunnel-through-iap
-
-Inside `training-worker-a`, run the following after its startup script finishes:
-
-    sudo install -m 0644 ~/server.crt /etc/training-worker/server.crt
-    read -rsp 'Invitation token: ' token; echo
-    sudo -u trainingworker /opt/training-worker/venv/bin/python /opt/training-worker/worker.py enroll --url "https://$(cat /etc/training-worker/edge-ip):8443" --server-cert /etc/training-worker/server.crt --worker-id worker-a --token "$token" --cert /var/lib/training-worker/credentials/worker.crt --key /var/lib/training-worker/credentials/worker.key
-    unset token
-    sudo systemctl start training-worker
     sudo systemctl status training-worker
-    sudo journalctl -u training-worker -f
+    sudo journalctl -u training-worker -n 100 --no-pager
 
-Repeat for `training-worker-b`, replacing `a` with `b` in the VM name and worker ID. The worker private key is generated on its own VM and stays there. After enrollment, systemd keeps the worker running across SSH disconnects and restarts it after a failure; it exits after the configured number of rounds. The service starts again after a VM reboot. The workers use HTTPS routes on the coordinator to transfer models and updates; they have no direct Cloud Storage permissions.
+Repeat the inspection for `training-worker-b`. After enrollment, systemd keeps the worker running across SSH disconnects and restarts it after a failure; it exits after the configured number of rounds. The service starts again after a VM reboot. The workers use HTTPS routes on the coordinator to transfer models and updates; they have no direct Cloud Storage permissions. Laptop workers still use the manual invitation flow above because they have no Google VM identity.
 
 For a first run, watch the coordinator status and verify `models/v1.safetensors` appears in the artifact bucket. Stop a worker with `sudo systemctl stop training-worker` and bring it back with `sudo systemctl start training-worker`. Today the coordinator skips a missing worker's data slice after the round deadline; automatic reassignment of that slice is a separate feature. Do not claim that takeover has been tested or implemented yet.
 
@@ -114,7 +109,7 @@ For a first run, watch the coordinator status and verify `models/v1.safetensors`
 3. Restart the coordinator VM. systemd starts the app again, and the app reloads state/coordinator.json from the artifact bucket.
 4. Compare admin/status before and after. The round and last aggregate should survive.
 
-This is restart recovery with one coordinator, not a zero-downtime coordinator cluster. The dummy worker retries temporary network and 502/503/504 failures, including an interrupted request during VM restart. Worker certificates last seven days; re-enrolling an existing worker ID is not automated yet. The single JSON checkpoint and serialized writes are suitable for this small demo, not a large worker fleet.
+This is restart recovery with one coordinator, not a zero-downtime coordinator cluster. The dummy worker retries temporary network and 502/503/504 failures, including an interrupted request during VM restart. Cloud workers renew their certificates automatically when their service starts; laptop workers still need an invitation and manual enrollment. The single JSON checkpoint and serialized writes are suitable for this small demo, not a large worker fleet.
 
 ## Teardown
 

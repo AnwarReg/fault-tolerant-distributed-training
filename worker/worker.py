@@ -1,6 +1,7 @@
 """Enroll a worker and run either a local ML task or the dummy smoke test."""
 
 import argparse
+import hmac
 import json
 import itertools
 import os
@@ -11,7 +12,7 @@ import time
 from pathlib import Path
 from threading import Event, Thread
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlparse
+from urllib.parse import urlencode, urlparse
 from urllib.request import Request, urlopen
 
 
@@ -74,6 +75,67 @@ def enroll(args):
     Path(args.cert).write_text(result["certificate"] + "".join(result["chain"]))
     csr.unlink()
     print(f"Enrolled {result['worker_id']}; certificate saved to {args.cert}")
+
+
+def _valid_worker_certificate(cert, key):
+    if not cert.exists() or not key.exists():
+        return False
+    try:
+        # Keep a valid cert and key across VM reboots; renew before expiry.
+        check = subprocess.run(["openssl", "x509", "-checkend", "3600", "-noout",
+                                "-in", str(cert)], stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL)
+        cert_public = subprocess.check_output(
+            ["openssl", "x509", "-pubkey", "-noout", "-in", str(cert)],
+            stderr=subprocess.DEVNULL)
+        key_public = subprocess.check_output(
+            ["openssl", "pkey", "-pubout", "-in", str(key)],
+            stderr=subprocess.DEVNULL)
+        return check.returncode == 0 and hmac.compare_digest(cert_public, key_public)
+    except (OSError, subprocess.CalledProcessError):
+        return False
+
+
+def enroll_cloud(args):
+    cert, key = Path(args.cert), Path(args.key)
+    if _valid_worker_certificate(cert, key):
+        print(f"Worker certificate is valid: {cert}")
+        return
+    audience = args.url.rstrip("/") + "/enroll-cloud"
+    identity_url = (
+        "http://metadata.google.internal/computeMetadata/v1/instance/"
+        "service-accounts/default/identity?" + urlencode({"audience": audience, "format": "full"})
+    )
+    identity_request = Request(identity_url, headers={"Metadata-Flavor": "Google"})
+    with urlopen(identity_request, timeout=10) as response:
+        identity_token = response.read().decode("ascii")
+
+    # Rotate through temporary files so a failed enrollment keeps the old credentials.
+    new_key = key.with_name(key.name + ".new")
+    new_cert = cert.with_name(cert.name + ".new")
+    csr = key.with_name(key.stem + ".csr.new")
+    try:
+        subprocess.run([
+            "openssl", "req", "-new", "-newkey", "rsa:2048", "-nodes",
+            "-keyout", str(new_key), "-out", str(csr),
+            "-subj", f"/CN={args.worker_id}",
+            "-addext", "keyUsage=digitalSignature",
+            "-addext", "extendedKeyUsage=clientAuth",
+        ], check=True, stdout=subprocess.DEVNULL)
+        new_key.chmod(0o600)
+        context = ssl.create_default_context(cafile=args.server_cert)
+        result = request_json(args.url, context, "/enroll-cloud", {
+            "worker_id": args.worker_id,
+            "identity_token": identity_token,
+            "csr": csr.read_text(),
+        })
+        new_cert.write_text(result["certificate"] + "".join(result["chain"]))
+        os.replace(new_key, key)
+        os.replace(new_cert, cert)
+        print(f"Enrolled {result['worker_id']} using its Google VM identity")
+    finally:
+        for temporary in (new_key, new_cert, csr):
+            temporary.unlink(missing_ok=True)
 
 
 def run(args):
@@ -163,15 +225,16 @@ def run(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     subcommands = parser.add_subparsers(dest="command", required=True)
-    for name in ("enroll", "run"):
+    for name in ("enroll", "enroll-cloud", "run"):
         command = subcommands.add_parser(name)
         command.add_argument("--url", help="Cloud HTTPS URL, or local HTTP URL with --local")
         command.add_argument("--server-cert")
         command.add_argument("--cert")
         command.add_argument("--key")
-        if name == "enroll":
+        if name in ("enroll", "enroll-cloud"):
             command.add_argument("--worker-id", required=True)
-            command.add_argument("--token", required=True)
+            if name == "enroll":
+                command.add_argument("--token", required=True)
         else:
             command.add_argument("--local", action="store_true")
             command.add_argument("--worker-id", help="Required with --local")
@@ -184,7 +247,7 @@ def main():
             command.add_argument("--data-root", default="ml/data", help="CIFAR-10 cache directory")
     args = parser.parse_args()
     # Enforce cloud credentials only for the commands that actually use mTLS.
-    if args.command == "enroll" or not args.local:
+    if args.command != "run" or not args.local:
         required = ("url", "server_cert", "cert", "key")
     else:
         required = ("worker_id",)
@@ -193,7 +256,12 @@ def main():
         parser.error("Missing required options: " + ", ".join("--" + name for name in missing))
     if args.command == "run" and args.rounds < 0:
         parser.error("--rounds must be zero or positive")
-    enroll(args) if args.command == "enroll" else run(args)
+    if args.command == "enroll":
+        enroll(args)
+    elif args.command == "enroll-cloud":
+        enroll_cloud(args)
+    else:
+        run(args)
 
 
 if __name__ == "__main__":
