@@ -27,3 +27,8 @@ output "worker_ca_certificate" {
   description = "Public CA certificate to inspect or distribute; no private key is exposed."
   value       = var.enable_edge ? google_privateca_certificate_authority.worker_root[0].pem_ca_certificates[0] : null
 }
+
+output "cloud_worker_names" {
+  description = "CPU worker VM names for IAP SSH, enrollment, and failure tests."
+  value       = [for name in sort(keys(google_compute_instance.worker)) : google_compute_instance.worker[name].name]
+}

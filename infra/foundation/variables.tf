@@ -61,6 +61,40 @@ variable "local_steps" {
   default     = 50
 }
 
+variable "enable_cloud_workers" {
+  description = "Create two private CPU training VMs after the HTTPS edge and ML mode are ready."
+  type        = bool
+  default     = false
+
+  validation {
+    condition     = !var.enable_cloud_workers || (var.enable_edge && var.enable_ml_training)
+    error_message = "Cloud workers require enable_edge and enable_ml_training."
+  }
+}
+
+variable "worker_machine_type" {
+  description = "CPU size for each of the two training workers."
+  type        = string
+  default     = "e2-standard-4"
+}
+
+variable "worker_rounds" {
+  description = "Rounds for each worker service before it exits; 0 runs continuously."
+  type        = number
+  default     = 3
+
+  validation {
+    condition     = var.worker_rounds >= 0 && floor(var.worker_rounds) == var.worker_rounds
+    error_message = "worker_rounds must be a nonnegative whole number."
+  }
+}
+
+variable "worker_subnet_cidr" {
+  description = "Private IPv4 range for cloud training workers."
+  type        = string
+  default     = "10.42.1.0/24"
+}
+
 variable "enable_edge" {
   description = "Create the public HTTPS load balancer and worker CA after uploading the IP certificate."
   type        = bool

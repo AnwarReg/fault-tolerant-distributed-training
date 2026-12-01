@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import itertools
 import os
 import ssl
 import subprocess
@@ -97,7 +98,9 @@ def run(args):
         from worker_task import WorkerTrainer
         trainer = WorkerTrainer(data_root=args.data_root)
     previous_round = 0
-    for _ in range(args.rounds):
+    # A systemd worker uses zero for an unbounded task loop; demos can use a fixed count.
+    rounds = itertools.count() if args.rounds == 0 else range(args.rounds)
+    for _ in rounds:
         # A worker can finish before the other workers; keep checking until a new round opens.
         while True:
             task = request_json(url, context, "/v1/task", extra_headers=headers)
@@ -172,7 +175,7 @@ def main():
         else:
             command.add_argument("--local", action="store_true")
             command.add_argument("--worker-id", help="Required with --local")
-            command.add_argument("--rounds", type=int, default=1)
+            command.add_argument("--rounds", type=int, default=1, help="Rounds to run; 0 keeps a cloud worker running")
             command.add_argument("--work-seconds", type=float, default=2)
             command.add_argument("--value", type=float, default=1.0)
             command.add_argument("--weight", type=int, default=1)
@@ -188,6 +191,8 @@ def main():
     missing = [name.replace("_", "-") for name in required if not getattr(args, name)]
     if missing:
         parser.error("Missing required options: " + ", ".join("--" + name for name in missing))
+    if args.command == "run" and args.rounds < 0:
+        parser.error("--rounds must be zero or positive")
     enroll(args) if args.command == "enroll" else run(args)
 
 

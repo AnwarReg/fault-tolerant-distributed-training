@@ -1,6 +1,6 @@
 # Terraform: cloud foundation and worker edge
 
-The foundation has now been extended with a reserved public IP, HTTPS load balancer, worker mTLS, Google CA Service, and boot-time coordinator installation. See DEPLOY.md for the staged apply and demo commands. The original first-milestone notes below explain why the state bucket and private VM were created separately.
+The foundation now defines a reserved public IP, HTTPS load balancer, worker mTLS, Google CA Service, boot-time coordinator installation, and two optional private CPU worker VMs with Cloud NAT. See DEPLOY.md for the staged apply and demo commands. The original first-milestone notes below explain why the state bucket and private VM were created separately.
 
 The first milestone created a custom VPC, regional subnet, private coordinator VM, VM service account, model-artifact bucket, and SSH firewall rule restricted to IAP. The service account can manage objects in the model-artifact bucket. The later edge stage adds the public load balancer and narrowly scoped certificate-request permission.
 
@@ -43,8 +43,8 @@ Review each plan before applying it. Afterward, check the VM in the console: its
 gcloud compute ssh training-coordinator --project YOUR_PROJECT_ID --zone us-east1-b --tunnel-through-iap
 ```
 
-IAP is for administration. We can use `gcloud compute scp --tunnel-through-iap` to copy the first dummy coordinator, then make deployment repeatable with a startup script and service unit. The private VM will not be able to download arbitrary public packages without an outbound path such as Cloud NAT; Private Google Access covers Google APIs and Cloud Storage. The model-artifact bucket is distinct from the Terraform state bucket. Store checkpoints under distinct round or model-version names; object versioning is not enabled on this bucket.
+IAP is for administration. Startup scripts install the coordinator and optional worker code. The coordinator uses Private Google Access for Google APIs and Cloud Storage. The optional worker subnet uses Cloud NAT to download CPU training packages and data and reach the public HTTPS edge. The model-artifact bucket is distinct from the Terraform state bucket; object versioning is not enabled on the artifact bucket.
 
 ## Current recovery storage
 
-The dummy coordinator now saves its active round and worker records as one object in the artifact bucket. This is sufficient for the planned two-worker demo.
+The coordinator saves its current round and worker records as one JSON object in the artifact bucket. Model versions and worker updates are separate objects. This is sufficient for the planned two-worker demo.

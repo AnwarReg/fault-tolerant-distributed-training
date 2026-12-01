@@ -1,6 +1,6 @@
 # Deployment and demo
 
-This extends the existing private VM foundation. It reserves a public IP, deploys two HTTPS frontends, creates a Google managed worker CA, and installs the dummy coordinator as a systemd service on VM boot.
+This extends the existing private VM foundation. It reserves a public IP, deploys two HTTPS frontends, creates a Google managed worker CA, and installs the coordinator as a systemd service. Two optional private CPU worker VMs can run the ML worker unattended.
 
 ## Network paths
 
@@ -11,8 +11,10 @@ This extends the existing private VM foundation. It reserves a public IP, deploy
 | Enrollment | Load balancer port 8443 to VM port 8001 | One-time token and CSR |
 | Admin API | VM loopback port 8002 | IAP SSH session |
 | Restart state | GCS artifact bucket | VM service account |
+| Cloud worker egress | Private worker subnet through Cloud NAT to HTTPS edge, package mirrors, and CIFAR-10 | Outbound only |
+| Cloud worker admin SSH | IAP to each worker VM port 22 | IAM, OS Login, SSH key |
 
-The VM has no external IP. Only Google frontend and health check ranges can reach ports 8000 and 8001. The IP-address server certificate is self-signed because this project has no domain. Workers explicitly trust it. It expires after 30 days.
+The coordinator and optional worker VMs have no external IPs. Only Google frontend and health check ranges can reach coordinator ports 8000 and 8001. The IP-address server certificate is self-signed because this project has no domain. Workers explicitly trust it. It expires after 30 days.
 
 ## Prerequisites
 
@@ -68,7 +70,42 @@ The reply has a one-time token valid for ten minutes. On a worker laptop, from f
 
 Copy only server.crt to Taha's laptop through a secure channel. Create a second invitation for laptop-b, enroll it there, and run with --value 4. Each worker creates its own private key. Keep each worker key private. For the local Docker demo, use the same procedure with unique IDs and mounted individual cert/key files.
 
-The coordinator waits for two updates or 45 seconds, then computes a weighted scalar average. This is a dummy training update, ready for replacement by the ML worker code. On the VM, inspect curl http://127.0.0.1:8002/admin/status and sudo journalctl -u training-coordinator -n 100 --no-pager.
+The commands above still run the dummy smoke test. For real ML training, use `--ml` on the worker and enable ML mode on the coordinator as described next. On the VM, inspect `curl http://127.0.0.1:8002/admin/status` and `sudo journalctl -u training-coordinator -n 100 --no-pager`.
+
+## Stage 4: two unattended CPU workers
+
+First complete stages 1–3, then generate the initial model on a machine with Taha's ML dependencies and upload its file to the artifact bucket as `models/v0.safetensors`. In PowerShell from `infra/foundation`:
+
+    $projectId = gcloud config get-value project
+    $artifactBucket = terraform output -raw artifact_bucket_name
+    gcloud storage cp .local/v0.safetensors "gs://$artifactBucket/models/v0.safetensors"
+    terraform plan -var="project_id=$projectId" -var="artifact_bucket_name=$artifactBucket" -var="enable_edge=true" -var="server_certificate_name=training-server-ip" -var="enable_ml_training=true" -var="enable_cloud_workers=true" -var="local_steps=1" -var="round_seconds=180" -var="worker_rounds=2" -out=workers.tfplan
+    terraform apply workers.tfplan
+    gcloud compute instances reset training-coordinator --zone=us-east1-b --project=$projectId
+    terraform output cloud_worker_names
+
+The example uses one local training step and two rounds per worker for a short first run. Set `worker_rounds=0` only when you want the service to keep training until you stop it. Adjust the deadline after measuring CPU round time. Generate `.local/v0.safetensors` with `python ../../ml/worker_task.py init --out .local/v0.safetensors` if the current computer has `torch` and `safetensors`, or copy the file from Taha's machine. The ML experiment configuration is saved in `state/coordinator.json` on first use; use a fresh checkpoint for a separate experiment. Review the Terraform plan before applying, especially any existing VM replacement.
+
+Terraform creates `training-worker-a` and `training-worker-b`, a private worker subnet, Cloud NAT, IAP-only SSH, a worker service account with no artifact-bucket role, and systemd services. The startup script installs CPU-only PyTorch, NumPy, and safetensors on each worker. This can take several minutes; check startup logs before enrollment. The services wait for certificates and begin training only after enrollment.
+
+Create one invitation on the coordinator for `worker-a` and one for `worker-b` using the admin command above. The tokens expire after ten minutes. Copy the public HTTPS server certificate to each worker through IAP; never copy `server.key`:
+
+    gcloud compute scp .local/server.crt training-worker-a:~/server.crt --zone=us-east1-b --project=$projectId --tunnel-through-iap
+    gcloud compute ssh training-worker-a --zone=us-east1-b --project=$projectId --tunnel-through-iap
+
+Inside `training-worker-a`, run the following after its startup script finishes:
+
+    sudo install -m 0644 ~/server.crt /etc/training-worker/server.crt
+    read -rsp 'Invitation token: ' token; echo
+    sudo -u trainingworker /opt/training-worker/venv/bin/python /opt/training-worker/worker.py enroll --url "https://$(cat /etc/training-worker/edge-ip):8443" --server-cert /etc/training-worker/server.crt --worker-id worker-a --token "$token" --cert /var/lib/training-worker/credentials/worker.crt --key /var/lib/training-worker/credentials/worker.key
+    unset token
+    sudo systemctl start training-worker
+    sudo systemctl status training-worker
+    sudo journalctl -u training-worker -f
+
+Repeat for `training-worker-b`, replacing `a` with `b` in the VM name and worker ID. The worker private key is generated on its own VM and stays there. After enrollment, systemd keeps the worker running across SSH disconnects and restarts it after a failure; it exits after the configured number of rounds. The service starts again after a VM reboot. The workers use HTTPS routes on the coordinator to transfer models and updates; they have no direct Cloud Storage permissions.
+
+For a first run, watch the coordinator status and verify `models/v1.safetensors` appears in the artifact bucket. Stop a worker with `sudo systemctl stop training-worker` and bring it back with `sudo systemctl start training-worker`. Today the coordinator skips a missing worker's data slice after the round deadline; automatic reassignment of that slice is a separate feature. Do not claim that takeover has been tested or implemented yet.
 
 ## Failure demo
 
