@@ -264,25 +264,9 @@ class Coordinator:
             state = copy.deepcopy(self.state)
             worker_id, worker = self._worker(state, fingerprint)
             now = self.clock()
-            extend_for_takeover = False
-            if now - state["round_started"] >= self.round_seconds:
-                # Give a survivor a full task window when the original deadline
-                # arrives just as it becomes eligible to take a dead peer's slice.
-                own_shard = state["shard_assignments"].get(worker_id) if self.artifacts else None
-                can_take_over = False
-                if own_shard is not None and str(own_shard) in state["updates"]:
-                    owners = {index: name for name, index in state["shard_assignments"].items()}
-                    for candidate in range(self.ml_config["num_shards"]):
-                        holder = state["shard_claims"].get(str(candidate), owners.get(candidate))
-                        last_seen = state["workers"][holder]["last_heartbeat"] if holder else 0
-                        if (str(candidate) not in state["updates"] and holder != worker_id and
-                                now - max(last_seen, state["round_started"]) > self.heartbeat_seconds):
-                            can_take_over = True
-                            break
-                if can_take_over:
-                    extend_for_takeover = True
-                else:
-                    self._finish_round(state, now)
+            # ML rounds finish when every slice submits; only dummy rounds use a deadline.
+            if not self.artifacts and now - state["round_started"] >= self.round_seconds:
+                self._finish_round(state, now)
             worker["last_heartbeat"] = now
             shard_index = None
             if self.artifacts:
@@ -303,8 +287,6 @@ class Coordinator:
                                 now - holder_seen > self.heartbeat_seconds):
                             shard_index = candidate
                             claims[str(candidate)] = worker_id
-                            if extend_for_takeover:
-                                state["round_started"] = now
                             break
                 if shard_index is not None:
                     claims[str(shard_index)] = worker_id

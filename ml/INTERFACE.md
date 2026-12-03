@@ -66,9 +66,9 @@ slice resets that state. A restarted worker downloads the latest model and start
 
 ## Coordinator side: closing a round
 
-The round closes after every slice has one committed result. At the deadline, the coordinator
-offers a missing slice to an available worker if its previous holder stopped sending heartbeats;
-otherwise it closes with the results it has. One slice can contribute only one update.
+The round closes after every slice has one committed result. If a worker stops sending
+heartbeats, another worker may claim its unfinished slice. There is no ML round deadline;
+without a live worker, the round waits for one to return. One slice can contribute only one update.
 
 ```python
 import update_format as uf
@@ -114,6 +114,6 @@ versions and evaluates them, during or after a run.
 
 ## Settings we need to agree on
 
-- `expected_workers` 2, `round_deadline_seconds`: about 3x a normal round
-  (50 steps on a 4060 is a few seconds, plus transfer). Measure, then set.
+- `num_shards` 2 for the current two-worker experiment. Measure task time separately from
+  heartbeat failure detection; task timeout or progress checks can be added later.
 - Max staleness 0 for now: updates must be trained from the current version.

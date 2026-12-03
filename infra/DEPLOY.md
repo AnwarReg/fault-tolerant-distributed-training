@@ -80,13 +80,13 @@ First complete stages 1–3, then generate the initial model on a machine with T
     $artifactBucket = terraform output -raw artifact_bucket_name
     gcloud storage cp .local/v0.safetensors "gs://$artifactBucket/models/v0.safetensors"
     $env:TF_VAR_worker_server_certificate_pem = Get-Content .local/server.crt -Raw
-    terraform plan -var="project_id=$projectId" -var="artifact_bucket_name=$artifactBucket" -var="enable_edge=true" -var="server_certificate_name=training-server-ip" -var="enable_ml_training=true" -var="enable_cloud_workers=true" -var="local_steps=1" -var="round_seconds=180" -var="worker_rounds=2" -out=workers.tfplan
+    terraform plan -var="project_id=$projectId" -var="artifact_bucket_name=$artifactBucket" -var="enable_edge=true" -var="server_certificate_name=training-server-ip" -var="enable_ml_training=true" -var="enable_cloud_workers=true" -var="local_steps=1" -var="worker_rounds=2" -out=workers.tfplan
     terraform apply workers.tfplan
     Remove-Item Env:TF_VAR_worker_server_certificate_pem
     gcloud compute instances reset training-coordinator --zone=us-east1-b --project=$projectId
     terraform output cloud_worker_names
 
-The example uses one local training step and two rounds per worker for a short first run. Set `worker_rounds=0` only when you want the service to keep training until you stop it. Adjust the deadline after measuring CPU round time. Generate `.local/v0.safetensors` with `python ../../ml/worker_task.py init --out .local/v0.safetensors` if the current computer has `torch` and `safetensors`, or copy the file from Taha's machine. The ML experiment configuration is saved in `state/coordinator.json` on first use; use a fresh checkpoint for a separate experiment. Review the Terraform plan before applying, especially any existing VM replacement.
+The example uses one local training step and two tasks per worker for a short first run. Set `worker_rounds=0` when you want the service to keep training until you stop it. ML rounds wait for every slice; `round_seconds` applies only to the dummy smoke test. Generate `.local/v0.safetensors` with `python ../../ml/worker_task.py init --out .local/v0.safetensors` if the current computer has `torch` and `safetensors`, or copy the file from Taha's machine. The ML experiment configuration is saved in `state/coordinator.json` on first use; use a fresh checkpoint for a separate experiment. Review the Terraform plan before applying, especially any existing VM replacement.
 
 Terraform creates `training-worker-a` and `training-worker-b`, a private worker subnet, Cloud NAT, IAP-only SSH, a worker service account with no artifact-bucket role, and systemd services. The startup script installs CPU-only PyTorch, NumPy, and safetensors on each worker. This can take several minutes.
 

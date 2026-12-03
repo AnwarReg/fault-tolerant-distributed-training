@@ -54,13 +54,13 @@ For a local CNN run, install `ml/requirements.txt` on the worker machine and cre
 
     python -m pip install -r ml/requirements.txt
     python ml/worker_task.py init --out v0.safetensors
-    python coordinator/app.py --local --ml --state-file artifacts/coordinator.json --initial-model v0.safetensors --round-seconds 180
+    python coordinator/app.py --local --ml --state-file artifacts/coordinator.json --initial-model v0.safetensors
     python worker/worker.py run --local --ml --worker-id alice --rounds 2
     python worker/worker.py run --local --ml --worker-id bob --rounds 2
 
 Run the two worker commands in separate terminals. The first run downloads CIFAR-10 into `ml/data/`. The coordinator stores binary files under `artifacts/`; its JSON checkpoint holds paths and version numbers. To start a new experiment, use a fresh state file and artifact directory.
 
-For cloud ML mode, generate `models/v0.safetensors` on a laptop, upload it to the artifact bucket, then set `enable_ml_training = true` in Terraform and apply. The VM needs only Python's standard library. Worker traffic uses the HTTPS load balancer and client certificates; model and update files pass through the coordinator's binary routes. Set `round_seconds` to match measured training time before a live run.
+For cloud ML mode, generate `models/v0.safetensors` on a laptop, upload it to the artifact bucket, then set `enable_ml_training = true` in Terraform and apply. The VM needs only Python's standard library. Worker traffic uses the HTTPS load balancer and client certificates; model and update files pass through the coordinator's binary routes. An ML round waits until every data slice submits; heartbeats determine when unfinished slices may be reassigned.
 
 Set `enable_cloud_workers = true` to create two private CPU worker VMs that run unattended. Their outbound traffic uses Cloud NAT, while SSH remains IAP-only. On first boot, each VM proves its Google VM identity, creates its private key, and enrolls for its own certificate automatically; see [infra/DEPLOY.md](infra/DEPLOY.md). The worker service runs a configured number of rounds and retains its data cache on the VM disk.
 

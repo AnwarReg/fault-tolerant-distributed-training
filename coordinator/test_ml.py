@@ -65,13 +65,13 @@ class MlRoundTests(unittest.TestCase):
 
     def test_stale_update_and_rejected_round_do_not_advance_model(self):
         self.coordinator.get_task("local:alice")
+        self.coordinator.get_task("local:bob")
         with self.assertRaises(InvalidRequest):
             self.coordinator.upload_update("local:alice", 1, self.update("alice", 2, version=9))
         self.coordinator.upload_update("local:alice", 1, self.update("alice", float("nan")))
         self.submit("alice")
-        self.now += 30
-        self.coordinator.heartbeat("local:bob")
-        self.now += 16
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", float("nan")))
+        self.submit("bob")
         next_task = self.coordinator.get_task("local:alice")
         self.assertEqual(next_task["round_id"], 2)
         self.assertEqual(next_task["model_version"], 0)
@@ -149,8 +149,8 @@ class MlRoundTests(unittest.TestCase):
         self.assertEqual(restarted.status()["pending_updates"], 0)
         self.assertEqual(restarted.status()["last_round_slices"], {"1": "bob", "0": "bob"})
 
-    def test_deadline_allows_takeover_time(self):
-        # The round deadline must not erase a ready survivor's missing slice.
+    def test_round_waits_for_active_takeover_without_a_deadline(self):
+        # A late task request cannot close a round while takeover work is alive.
         self.coordinator.get_task("local:alice")
         self.coordinator.get_task("local:bob")
         self.now += 180
@@ -158,7 +158,14 @@ class MlRoundTests(unittest.TestCase):
         self.submit("bob")
         task = self.coordinator.get_task("local:bob")
         self.assertEqual((task["round_id"], task["shard_index"]), (1, 0))
-        self.assertEqual(self.coordinator.state["round_started"], self.now)
+        self.now += 170
+        self.coordinator.heartbeat("local:bob")
+        self.now += 10
+        self.assertEqual(self.coordinator.get_task("local:alice")["status"], "waiting")
+        self.assertEqual(self.coordinator.status()["round_id"], 1)
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 2, shard=0))
+        self.submit("bob", shard=0)
+        self.assertEqual(self.coordinator.status()["round_id"], 2)
 
     def test_takeover_when_second_worker_never_joins(self):
         # A missing VM may never enroll, so its unowned slice must still run.

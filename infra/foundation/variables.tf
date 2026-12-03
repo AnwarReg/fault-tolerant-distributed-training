@@ -44,7 +44,7 @@ variable "enable_ml_training" {
 }
 
 variable "round_seconds" {
-  description = "Maximum seconds to wait for worker updates in an ML round."
+  description = "Timeout for dummy smoke-test rounds; ML rounds finish after every data slice submits."
   type        = number
   default     = 45
 }
