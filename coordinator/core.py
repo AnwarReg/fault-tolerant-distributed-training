@@ -30,13 +30,15 @@ class InvalidRequest(Exception):
 class Coordinator:
     def __init__(self, store, issuer=None, clock=time.time, round_seconds=45,
                  heartbeat_seconds=20, required_updates=2, local_mode=False,
-                 artifacts=None, ml_config=None, worker_base_url="", vm_verifier=None):
+                 artifacts=None, ml_config=None, worker_base_url="", vm_verifier=None,
+                 progress_timeout_seconds=300):
         self.store = store
         self.issuer = issuer
         self.local_mode = local_mode
         self.clock = clock
         self.round_seconds = round_seconds
         self.heartbeat_seconds = heartbeat_seconds
+        self.progress_timeout_seconds = progress_timeout_seconds
         self.required_updates = required_updates
         self.artifacts = artifacts
         self.ml_config = {**DEFAULT_ML_CONFIG, **(ml_config or {})}
@@ -158,6 +160,18 @@ class Coordinator:
                 raise InvalidRequest(409, "All training shards are assigned")
             assignments[worker_id] = min(available)
         return assignments[worker_id]
+
+    def _holder_unavailable(self, state, holder, shard, now):
+        # Missed heartbeats detect a lost worker. Unchanged step counts detect a
+        # connected worker whose training task has stopped making progress.
+        if holder is None:
+            return now - state["round_started"] > self.heartbeat_seconds
+        worker = state["workers"][holder]
+        if now - max(worker["last_heartbeat"], state["round_started"]) > self.heartbeat_seconds:
+            return True
+        return (worker.get("assigned_round") == state["round_id"] and
+                worker.get("assigned_shard") == shard and
+                now - worker.get("progress_at", state["round_started"]) > self.progress_timeout_seconds)
 
     def create_invitation(self, worker_id):
         if not isinstance(worker_id, str) or not re.fullmatch(r"[a-z][a-z0-9-]{0,39}", worker_id):
@@ -281,15 +295,19 @@ class Coordinator:
                     owners = {index: name for name, index in state["shard_assignments"].items()}
                     for candidate in range(self.ml_config["num_shards"]):
                         holder = claims.get(str(candidate), owners.get(candidate))
-                        last_seen = state["workers"][holder]["last_heartbeat"] if holder else 0
-                        holder_seen = max(last_seen, state["round_started"])
                         if (holder != worker_id and str(candidate) not in done and
-                                now - holder_seen > self.heartbeat_seconds):
+                                self._holder_unavailable(state, holder, candidate, now)):
                             shard_index = candidate
                             claims[str(candidate)] = worker_id
                             break
                 if shard_index is not None:
                     claims[str(shard_index)] = worker_id
+                    if (worker.get("assigned_round") != state["round_id"] or
+                            worker.get("assigned_shard") != shard_index or
+                            "progress_at" not in worker):
+                        # Start the progress clock once for each new task, not on retries.
+                        worker["steps_completed"] = 0
+                        worker["progress_at"] = now
                     worker["assigned_shard"] = shard_index
                     worker["assigned_round"] = state["round_id"]
             else:
@@ -382,11 +400,29 @@ class Coordinator:
             self._save(state)
             return {"status": "accepted", "round_id": round_id}
 
-    def heartbeat(self, fingerprint):
+    def heartbeat(self, fingerprint, payload=None):
         with self.lock:
             state = copy.deepcopy(self.state)
             worker_id, worker = self._worker(state, fingerprint)
-            worker["last_heartbeat"] = self.clock()
+            now = self.clock()
+            # Count only progress for this worker's current claimed slice.
+            if payload and "steps_completed" in payload:
+                try:
+                    round_id = int(payload["round_id"])
+                    shard = int(payload["shard_index"])
+                    steps = int(payload["steps_completed"])
+                except (KeyError, TypeError, ValueError) as exc:
+                    raise InvalidRequest(400, "Invalid task progress") from exc
+                if steps < 0 or steps > self.ml_config["local_steps"]:
+                    raise InvalidRequest(400, "Task progress is outside the expected range")
+                if (round_id == state["round_id"] and
+                        worker.get("assigned_round") == round_id and
+                        worker.get("assigned_shard") == shard and
+                        state.get("shard_claims", {}).get(str(shard)) == worker_id and
+                        steps > worker.get("steps_completed", 0)):
+                    worker["steps_completed"] = steps
+                    worker["progress_at"] = now
+            worker["last_heartbeat"] = now
             self._save(state)
             return {"worker_id": worker_id, "status": "alive"}
 
@@ -436,4 +472,14 @@ class Coordinator:
                 "slice_claims": self.state.get("shard_claims", {}),
                 "completed_slices": list(self.state["updates"]) if self.artifacts else [],
                 "last_round_slices": self.state.get("last_round_slices", {}),
+                "worker_progress": {
+                    worker_id: {
+                        "round_id": worker.get("assigned_round"),
+                        "shard_index": worker.get("assigned_shard"),
+                        "steps_completed": worker.get("steps_completed", 0),
+                        "seconds_since_progress": (round(now - worker["progress_at"])
+                                                   if "progress_at" in worker else None),
+                    }
+                    for worker_id, worker in self.state["workers"].items()
+                } if self.artifacts else {},
             }

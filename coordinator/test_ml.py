@@ -30,10 +30,11 @@ class MlRoundTests(unittest.TestCase):
         self.coordinator.register_local_worker("alice")
         self.coordinator.register_local_worker("bob")
 
-    def new_coordinator(self):
+    def new_coordinator(self, progress_timeout_seconds=300):
         return Coordinator(self.store, clock=self.clock, local_mode=True,
                            artifacts=self.artifacts, ml_config={"local_steps": 1},
-                           worker_base_url="http://127.0.0.1:8000")
+                           worker_base_url="http://127.0.0.1:8000",
+                           progress_timeout_seconds=progress_timeout_seconds)
 
     def update(self, worker_id, delta, round_id=1, version=0, shard=None):
         shard = {"alice": 0, "bob": 1}[worker_id] if shard is None else shard
@@ -96,6 +97,10 @@ class MlRoundTests(unittest.TestCase):
         self.assertEqual(task["model_version"], 0)
         self.assertEqual(call("/v1/model/0", "alice"), self.artifacts.read("models/v0.safetensors"))
         call("/v1/task", "bob")
+        call("/v1/heartbeat", "alice", json.dumps({
+            "round_id": 1, "shard_index": 0, "steps_completed": 1,
+        }).encode(), "POST")
+        self.assertEqual(self.coordinator.status()["worker_progress"]["alice"]["steps_completed"], 1)
         for worker, delta in (("alice", 2), ("bob", 4)):
             call("/v1/update/1", worker, self.update(worker, delta), "PUT")
             call("/v1/result", worker,
@@ -178,6 +183,36 @@ class MlRoundTests(unittest.TestCase):
         self.submit("bob")
         self.now += 21
         self.assertEqual(self.coordinator.get_task("local:bob")["shard_index"], 0)
+
+    def test_live_but_stuck_worker_loses_its_slice(self):
+        # Repeated heartbeats with the same step keep a worker live, but not productive.
+        coordinator = self.new_coordinator(progress_timeout_seconds=30)
+        coordinator.ml_config["local_steps"] = 2
+        coordinator.get_task("local:alice")
+        coordinator.get_task("local:bob")
+        coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        coordinator.submit_ml("local:bob", {"round_id": 1, "model_version": 0,
+                                             "shard_index": 1})
+        self.now += 10
+        progress = {"round_id": 1, "shard_index": 0, "steps_completed": 1}
+        coordinator.heartbeat("local:alice", progress)
+        self.now += 15
+        progress["steps_completed"] = 2
+        coordinator.heartbeat("local:alice", progress)
+        self.assertEqual(coordinator.get_task("local:bob")["status"], "waiting")
+        self.now += 16
+        coordinator.heartbeat("local:alice", progress)
+        self.assertEqual(coordinator.get_task("local:bob")["status"], "waiting")
+        self.now += 15
+        coordinator.heartbeat("local:alice", progress)
+        coordinator = self.new_coordinator(progress_timeout_seconds=30)
+        takeover = coordinator.get_task("local:bob")
+        self.assertEqual(takeover["shard_index"], 0)
+        self.assertEqual(coordinator.status()["live_workers"], 2)
+        coordinator.heartbeat("local:alice", progress)
+        self.assertEqual(coordinator.status()["slice_claims"]["0"], "bob")
+        with self.assertRaises(InvalidRequest):
+            coordinator.upload_update("local:alice", 1, self.update("alice", 2))
 
 
 if __name__ == "__main__":

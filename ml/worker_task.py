@@ -59,7 +59,7 @@ class WorkerTrainer:
             self.optimizer_state = None   # new data slice: start the inner optimizer over
         return self.shard
 
-    def run_task(self, task, model_bytes):
+    def run_task(self, task, model_bytes, progress_callback=None):
         task = {**TASK_DEFAULTS, **task}
         started = time.time()
         global_state = st_load(model_bytes)
@@ -67,7 +67,8 @@ class WorkerTrainer:
         generator = torch.Generator().manual_seed(round_seed(task["data_seed"], task["shard_index"], task["round_id"]))
         result = local_train(self.model, global_state, shard, task["local_steps"], generator,
                              task["batch_size"], task["inner_optimizer"], task["inner_lr"],
-                             task["weight_decay"], self.optimizer_state, self.device)
+                             task["weight_decay"], self.optimizer_state, self.device,
+                             progress_callback=progress_callback)
         self.optimizer_state = result.optimizer_state
         delta = {k: v.contiguous() for k, v in pseudo_gradient(global_state, result.state).items()}
         info = {

@@ -37,7 +37,7 @@ def make_optimizer(params, name="adamw", lr=1e-3, weight_decay=0.0):
 
 def local_train(model, global_state, dataset, steps, generator, batch_size=64,
                 optimizer="adamw", lr=1e-3, weight_decay=0.0, optimizer_state=None,
-                device="cpu", max_grad_norm=None):
+                device="cpu", max_grad_norm=None, progress_callback=None):
     """Start from `global_state`, take `steps` optimizer steps on `dataset`, return the result.
 
     `generator` controls shuffling and augmentation, so a fixed seed gives a
@@ -51,7 +51,7 @@ def local_train(model, global_state, dataset, steps, generator, batch_size=64,
     loss_fn = nn.CrossEntropyLoss()
     batches = batch_stream(dataset, min(batch_size, len(dataset)), generator, train=True)
     total, last = 0.0, float("nan")
-    for _ in range(steps):
+    for step in range(steps):
         x, y = next(batches)
         x, y = x.to(device), y.to(device)
         opt.zero_grad(set_to_none=True)
@@ -60,6 +60,9 @@ def local_train(model, global_state, dataset, steps, generator, batch_size=64,
         if max_grad_norm is not None:
             nn.utils.clip_grad_norm_(model.parameters(), max_grad_norm)
         opt.step()
+        # Report completed optimizer steps so the coordinator can detect a stalled task.
+        if progress_callback is not None:
+            progress_callback(step + 1)
         last = loss.item()
         total += last
     state = {k: v.detach().cpu().clone() for k, v in model.state_dict().items()}

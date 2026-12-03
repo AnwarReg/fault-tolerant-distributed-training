@@ -49,6 +49,17 @@ variable "round_seconds" {
   default     = 45
 }
 
+variable "progress_timeout_seconds" {
+  description = "Maximum seconds without a completed training step before a live worker's task can be reassigned."
+  type        = number
+  default     = 300
+
+  validation {
+    condition     = var.progress_timeout_seconds >= 1
+    error_message = "progress_timeout_seconds must be positive."
+  }
+}
+
 variable "required_updates" {
   description = "Expected worker count and number of CIFAR-10 shards."
   type        = number

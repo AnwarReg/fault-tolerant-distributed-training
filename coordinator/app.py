@@ -100,7 +100,7 @@ def make_handler(coordinator, role):
                         payload.get("worker_id"), payload.get("identity_token"), payload.get("csr"),
                     )
                 elif role in ("worker", "local") and self.path == "/v1/heartbeat":
-                    result = coordinator.heartbeat(self.worker_identity())
+                    result = coordinator.heartbeat(self.worker_identity(), payload)
                 elif role in ("worker", "local") and self.path == "/v1/result":
                     result = (coordinator.submit_ml(self.worker_identity(), payload)
                               if coordinator.artifacts else coordinator.submit(self.worker_identity(), payload))
@@ -145,8 +145,10 @@ def main(argv=None):
     parser.add_argument("--round-seconds", type=int, default=45)
     parser.add_argument("--required-updates", type=int, default=2)
     parser.add_argument("--local-steps", type=int, default=50)
+    parser.add_argument("--progress-timeout-seconds", type=int, default=300)
     args = parser.parse_args(argv)
-    if args.round_seconds < 1 or args.required_updates < 1 or args.local_steps < 1:
+    if (args.round_seconds < 1 or args.required_updates < 1 or args.local_steps < 1 or
+            args.progress_timeout_seconds < 1):
         parser.error("Round settings must be positive")
     if args.local and args.ml and not args.initial_model and not LocalArtifacts(args.artifacts_dir).root.joinpath("models/v0.safetensors").exists():
         parser.error("New local ML runs need --initial-model")
@@ -162,6 +164,7 @@ def main(argv=None):
             ml_config={"local_steps": args.local_steps, "num_shards": args.required_updates},
             worker_base_url="http://127.0.0.1:8000", round_seconds=args.round_seconds,
             required_updates=args.required_updates,
+            progress_timeout_seconds=args.progress_timeout_seconds,
         )
         listeners = [("local", "127.0.0.1", 8000)]
     else:
@@ -184,6 +187,7 @@ def main(argv=None):
             worker_base_url=os.getenv("WORKER_BASE_URL", ""),
             round_seconds=int(os.getenv("ROUND_SECONDS", "45")),
             required_updates=int(os.getenv("REQUIRED_UPDATES", "2")),
+            progress_timeout_seconds=int(os.getenv("PROGRESS_TIMEOUT_SECONDS", "300")),
             vm_verifier=vm_verifier,
         )
         listeners = [

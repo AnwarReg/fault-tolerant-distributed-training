@@ -63,6 +63,9 @@ update_bytes, info = trainer.run_task(task, model_bytes)
 
 The trainer keeps its optimizer state between rounds on the same slice. Switching to a takeover
 slice resets that state. A restarted worker downloads the latest model and starts a fresh optimizer.
+After each optimizer step, the trainer reports the completed step count to the worker process;
+the worker includes that count in its heartbeat for the current round and slice. Repeating the
+same count proves connectivity but does not reset the task's progress timeout.
 
 ## Coordinator side: closing a round
 
@@ -114,6 +117,7 @@ versions and evaluates them, during or after a run.
 
 ## Settings we need to agree on
 
-- `num_shards` 2 for the current two-worker experiment. Measure task time separately from
-  heartbeat failure detection; task timeout or progress checks can be added later.
+- `num_shards` 2 for the current two-worker experiment. Measure normal CPU step times before
+  adjusting `progress_timeout_seconds` (default 300); it detects stalled tasks separately from
+  the shorter heartbeat failure timeout.
 - Max staleness 0 for now: updates must be trained from the current version.

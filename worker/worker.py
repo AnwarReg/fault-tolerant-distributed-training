@@ -174,12 +174,21 @@ def run(args):
         print("Task:", task)
         if args.ml:
             stop = Event()
+            progress = [0]
+
+            def record_progress(step):
+                # The heartbeat thread reads the latest completed optimizer step.
+                progress[0] = step
 
             def keep_alive():
-                # A long training step still looks alive to the coordinator.
+                # Heartbeats carry task progress; connectivity alone cannot show training is moving.
                 while not stop.wait(10):
                     try:
-                        request_json(url, context, "/v1/heartbeat", {}, headers)
+                        request_json(url, context, "/v1/heartbeat", {
+                            "round_id": task["round_id"],
+                            "shard_index": task["shard_index"],
+                            "steps_completed": progress[0],
+                        }, headers)
                     except (HTTPError, URLError, TimeoutError):
                         pass
 
@@ -187,7 +196,7 @@ def run(args):
             heartbeat.start()
             try:
                 model = request_bytes(task["model_url"], context, headers)
-                update, info = trainer.run_task(task, model)
+                update, info = trainer.run_task(task, model, progress_callback=record_progress)
                 request_bytes(task["update_url"], context,
                               {**headers, "Content-Type": "application/octet-stream"}, update)
                 result = request_json(url, context, "/v1/result", {

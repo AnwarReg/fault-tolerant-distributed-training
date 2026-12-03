@@ -35,7 +35,7 @@ The VM has no public IP. IAP and OS Login provide administrative SSH access. Ter
 
 The code supports model-file rounds, but the ML path has not yet run on two real laptops or in GCP. The existing private VM foundation has been applied; the HTTPS edge and managed worker CA still require deployment. The project targets two workers and light training. Cloud Storage holds coordinator checkpoints, model versions, and worker updates; no SQL database is required for this scope.
 
-The coordinator reassigns a missing worker's unsubmitted data slice to a live worker after the heartbeat timeout. The live worker trains that slice from the same model version, so takeover takes extra time. A late result from the original worker is rejected. The coordinator can recover after its process or VM restarts once the VM is running again. It does not automatically replace a stopped VM or provide zero-downtime coordinator failover.
+The coordinator reassigns a missing worker's unsubmitted data slice to a live worker after the heartbeat timeout. Workers also report completed optimizer steps; a worker that keeps sending heartbeats without completing a step for the configured progress timeout can lose its slice. The live worker trains that slice from the same model version, so takeover takes extra time. A late result from the original worker is rejected. The coordinator can recover after its process or VM restarts once the VM is running again. It does not automatically replace a stopped VM or provide zero-downtime coordinator failover.
 
 ## Local checks
 
@@ -67,6 +67,7 @@ Set `enable_cloud_workers = true` to create two private CPU worker VMs that run 
 To run the local checks from the repository root:
 
     python -m unittest discover -s coordinator -p "test_*.py"
+    python -m unittest discover -s ml -p "test_progress.py"
     terraform -chdir=infra/foundation fmt -check
     terraform -chdir=infra/foundation validate
 
