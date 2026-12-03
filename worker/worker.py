@@ -159,14 +159,15 @@ def run(args):
         sys.path.insert(0, str(Path(args.ml_dir).resolve()))
         from worker_task import WorkerTrainer
         trainer = WorkerTrainer(data_root=args.data_root)
-    previous_round = 0
+    previous_task = None
     # A systemd worker uses zero for an unbounded task loop; demos can use a fixed count.
     rounds = itertools.count() if args.rounds == 0 else range(args.rounds)
     for _ in rounds:
-        # A worker can finish before the other workers; keep checking until a new round opens.
+        # Keep polling after submission so a dead peer's slice can be assigned in this round.
         while True:
             task = request_json(url, context, "/v1/task", extra_headers=headers)
-            if task["round_id"] > previous_round:
+            task_key = (task["round_id"], task.get("shard_index"))
+            if task.get("status") != "waiting" and task_key != previous_task:
                 break
             request_json(url, context, "/v1/heartbeat", {}, headers)
             time.sleep(3)
@@ -192,6 +193,7 @@ def run(args):
                 result = request_json(url, context, "/v1/result", {
                     "round_id": task["round_id"],
                     "model_version": task["model_version"],
+                    "shard_index": task["shard_index"],
                     "num_samples": info["num_samples"],
                     "train_loss": info["train_loss"],
                 }, headers)
@@ -201,11 +203,13 @@ def run(args):
                     raise
                 # A skipped round should not carry its local optimizer state forward.
                 trainer.optimizer_state = None
+                previous_task = None
                 print("Round changed while training; fetching a fresh task")
+            else:
+                previous_task = task_key
             finally:
                 stop.set()
                 heartbeat.join(timeout=1)
-            previous_round = task["round_id"]
             continue
         remaining = args.work_seconds
         while remaining > 0:
@@ -219,7 +223,7 @@ def run(args):
             "weight": args.weight,
         }, headers)
         print("Result:", result)
-        previous_round = task["round_id"]
+        previous_task = task_key
 
 
 def main():

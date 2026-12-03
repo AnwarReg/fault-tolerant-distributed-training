@@ -73,6 +73,7 @@ class WorkerTrainer:
         info = {
             "worker_id": task["worker_id"],
             "round_id": task["round_id"],
+            "shard_index": task["shard_index"],
             "base_version": task["model_version"],
             "num_samples": result.num_samples,
             "train_loss": round(result.mean_loss, 6),

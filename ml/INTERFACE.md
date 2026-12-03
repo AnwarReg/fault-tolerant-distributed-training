@@ -1,6 +1,6 @@
 # Coordinator / worker ML interface
 
-Proposal for how the training code plugs into the coordinator. Small messages stay in the JSON
+The training code plugs into the coordinator as follows. Small messages stay in the JSON
 API; model files and updates go through storage (Cloud Storage in the cloud, a folder in local mode).
 
 ## Files
@@ -8,15 +8,15 @@ API; model files and updates go through storage (Cloud Storage in the cloud, a f
 Both model files and update files use **safetensors**: an 8-byte length, a JSON header, then raw
 float32 values. Workers write them with torch; the coordinator reads them with
 `ml/update_format.py`, which is **standard library only**, so the VM needs no new packages.
-Copy that one file next to `coordinator/core.py`.
+The coordinator uses its standard-library copy of this reader.
 
 | Object | Path (suggested) | Written by | Contents |
 | --- | --- | --- | --- |
 | Model version v | `models/v{v}.safetensors` | coordinator (v0: `python ml/worker_task.py init`) | full weights, about 1.4 MB |
 | Outer momentum | `models/v{v}.momentum.safetensors` | coordinator | DiLoCo momentum buffer, same shape as the model |
-| Worker update | `updates/r{round}/{worker_id}.safetensors` | worker | pseudo-gradient = base weights - trained weights |
+| Worker update | `updates/r{round}/s{shard}-{worker_id}.safetensors` | worker | pseudo-gradient = base weights - trained weights |
 
-Each update file carries metadata strings: `worker_id`, `round_id`, `base_version`,
+Each update file carries metadata strings: `worker_id`, `round_id`, `shard_index`, `base_version`,
 `num_samples`, `train_loss`, `final_loss`, `train_seconds`.
 
 Write the model and momentum file for version v+1 **before** the checkpoint JSON points at
@@ -31,7 +31,7 @@ rollback and for evaluating accuracy afterwards.
   "round_id": 12,
   "model_version": 11,
   "model_url": "...v11.safetensors",
-  "update_url": "...updates/r12/alice.safetensors",
+  "update_url": ".../v1/update/12",
   "shard_index": 0,
   "num_shards": 2,
   "shard_mode": "iid",
@@ -45,8 +45,9 @@ rollback and for evaluating accuracy afterwards.
 
 - Every worker downloads CIFAR-10 itself and computes its own slice from
   `(num_shards, shard_index, shard_mode, data_seed)`, so no data is sent.
-- The coordinator assigns `shard_index` per worker ID and keeps it fixed. A rejoining worker gets
-  its old shard back. `num_shards` = expected number of workers.
+- The coordinator keeps each worker's usual `shard_index` fixed. After a heartbeat timeout,
+  a live worker may receive an unsubmitted slice as an extra task in the same round.
+  The original worker returns to its usual slice in the next round.
 - Run-wide settings (`local_steps`, learning rate, ...) come from one experiment config on the
   coordinator, so a whole run is described in one place.
 
@@ -57,15 +58,17 @@ from worker_task import WorkerTrainer
 trainer = WorkerTrainer(data_root="ml/data")            # once per process
 update_bytes, info = trainer.run_task(task, model_bytes)
 # upload update_bytes to task["update_url"], then POST /v1/result with
-# {"round_id", "model_version", "update_url", "num_samples", "train_loss"}
+# {"round_id", "model_version", "shard_index", "num_samples", "train_loss"}
 ```
 
-The trainer keeps its optimizer state between rounds. A restarted worker starts a new one. That is
-the rejoin path: it downloads the latest model, gets its old shard, and starts with a fresh optimizer.
+The trainer keeps its optimizer state between rounds on the same slice. Switching to a takeover
+slice resets that state. A restarted worker downloads the latest model and starts a fresh optimizer.
 
 ## Coordinator side: closing a round
 
-When `expected_workers` results are in, or the deadline passes, with at least one result:
+The round closes after every slice has one committed result. At the deadline, the coordinator
+offers a missing slice to an available worker if its previous holder stopped sending heartbeats;
+otherwise it closes with the results it has. One slice can contribute only one update.
 
 ```python
 import update_format as uf

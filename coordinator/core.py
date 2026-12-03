@@ -59,6 +59,7 @@ class Coordinator:
             self.state.setdefault("momentum_path", None)
             self.state.setdefault("recent_accepted_norms", [])
             self.state.setdefault("shard_assignments", {})
+            self.state.setdefault("shard_claims", {})
             self.state.setdefault("last_rejected", {})
             self.state.setdefault("experiment", self.ml_config)
             self.ml_config = self.state["experiment"]
@@ -96,20 +97,24 @@ class Coordinator:
         version = state["model_version"]
         model, _ = uf.read_file(self.artifacts.read(f"models/v{version}.safetensors"))
         accepted, rejected, norms = [], {}, {}
-        for worker_id, entry in state["updates"].items():
+        for shard, entry in state["updates"].items():
+            worker_id = entry["worker_id"]
+            update_key = f"{worker_id}/s{shard}"
             try:
                 tensors, metadata = uf.read_file(self.artifacts.read(entry["path"]))
-                if metadata.get("worker_id") != worker_id or metadata.get("round_id") != str(state["round_id"]):
-                    reason = "worker or round metadata mismatch"
+                if (metadata.get("worker_id") != worker_id or
+                        metadata.get("round_id") != str(state["round_id"]) or
+                        metadata.get("shard_index") != shard):
+                    reason = "worker, shard, or round metadata mismatch"
                 else:
                     reason = uf.check_update(tensors, metadata, model, version)
                 if reason:
-                    rejected[worker_id] = reason
+                    rejected[update_key] = reason
                 else:
-                    norms[worker_id] = uf.norm(tensors)
-                    accepted.append((worker_id, tensors, int(metadata["num_samples"])))
+                    norms[update_key] = uf.norm(tensors)
+                    accepted.append((update_key, tensors, int(metadata["num_samples"])))
             except (ValueError, KeyError, TypeError, OverflowError) as exc:
-                rejected[worker_id] = f"invalid update: {exc}"
+                rejected[update_key] = f"invalid update: {exc}"
         rejected.update(uf.screen_norms(norms, state["recent_accepted_norms"]))
         accepted = [entry for entry in accepted if entry[0] not in rejected]
 
@@ -131,22 +136,27 @@ class Coordinator:
             state["model_version"] = next_version
             state["momentum_path"] = momentum_path
             state["recent_accepted_norms"] = (
-                state["recent_accepted_norms"] + [norms[worker_id] for worker_id, _, _ in accepted]
+                state["recent_accepted_norms"] + [norms[key] for key, _, _ in accepted]
             )[-50:]
         state["last_rejected"] = rejected
-        state["last_round_workers"] = list(state["updates"])
+        state["last_round_workers"] = [entry["worker_id"] for entry in state["updates"].values()]
+        state["last_round_slices"] = {
+            shard: entry["worker_id"] for shard, entry in state["updates"].items()
+        }
         state["completed_rounds"] += 1
         state["round_id"] += 1
         state["round_started"] = now
         state["updates"] = {}
+        state["shard_claims"] = {}
 
     def _assign_shard(self, state, worker_id):
         # A rejoining worker keeps its original data slice.
         assignments = state["shard_assignments"]
         if worker_id not in assignments:
-            if len(assignments) >= self.ml_config["num_shards"]:
+            available = set(range(self.ml_config["num_shards"])) - set(assignments.values())
+            if not available:
                 raise InvalidRequest(409, "All training shards are assigned")
-            assignments[worker_id] = len(assignments)
+            assignments[worker_id] = min(available)
         return assignments[worker_id]
 
     def create_invitation(self, worker_id):
@@ -254,12 +264,57 @@ class Coordinator:
             state = copy.deepcopy(self.state)
             worker_id, worker = self._worker(state, fingerprint)
             now = self.clock()
+            extend_for_takeover = False
             if now - state["round_started"] >= self.round_seconds:
-                self._finish_round(state, now)
+                # Give a survivor a full task window when the original deadline
+                # arrives just as it becomes eligible to take a dead peer's slice.
+                own_shard = state["shard_assignments"].get(worker_id) if self.artifacts else None
+                can_take_over = False
+                if own_shard is not None and str(own_shard) in state["updates"]:
+                    owners = {index: name for name, index in state["shard_assignments"].items()}
+                    for candidate in range(self.ml_config["num_shards"]):
+                        holder = state["shard_claims"].get(str(candidate), owners.get(candidate))
+                        last_seen = state["workers"][holder]["last_heartbeat"] if holder else 0
+                        if (str(candidate) not in state["updates"] and holder != worker_id and
+                                now - max(last_seen, state["round_started"]) > self.heartbeat_seconds):
+                            can_take_over = True
+                            break
+                if can_take_over:
+                    extend_for_takeover = True
+                else:
+                    self._finish_round(state, now)
             worker["last_heartbeat"] = now
-            worker["assigned_round"] = state["round_id"]
-            shard_index = self._assign_shard(state, worker_id) if self.artifacts else None
+            shard_index = None
+            if self.artifacts:
+                # Offer a worker its usual slice first. Once it finishes, a dead peer's
+                # unsubmitted slice can be claimed without changing permanent ownership.
+                own_shard = self._assign_shard(state, worker_id)
+                claims = state["shard_claims"]
+                done = state["updates"]
+                if str(own_shard) not in done and claims.get(str(own_shard), worker_id) == worker_id:
+                    shard_index = own_shard
+                else:
+                    owners = {index: name for name, index in state["shard_assignments"].items()}
+                    for candidate in range(self.ml_config["num_shards"]):
+                        holder = claims.get(str(candidate), owners.get(candidate))
+                        last_seen = state["workers"][holder]["last_heartbeat"] if holder else 0
+                        holder_seen = max(last_seen, state["round_started"])
+                        if (holder != worker_id and str(candidate) not in done and
+                                now - holder_seen > self.heartbeat_seconds):
+                            shard_index = candidate
+                            claims[str(candidate)] = worker_id
+                            if extend_for_takeover:
+                                state["round_started"] = now
+                            break
+                if shard_index is not None:
+                    claims[str(shard_index)] = worker_id
+                    worker["assigned_shard"] = shard_index
+                    worker["assigned_round"] = state["round_id"]
+            else:
+                worker["assigned_round"] = state["round_id"]
             self._save(state)
+            if self.artifacts and shard_index is None:
+                return {"status": "waiting", "round_id": state["round_id"]}
             task = {
                 "worker_id": worker_id,
                 "round_id": state["round_id"],
@@ -290,17 +345,21 @@ class Coordinator:
             worker_id, worker = self._worker(self.state, fingerprint)
             if round_id != self.state["round_id"] or worker["assigned_round"] != round_id:
                 raise InvalidRequest(409, "Worker has no current assignment")
-            if worker_id in self.state["updates"]:
-                raise InvalidRequest(409, "Update already submitted")
             try:
                 _, metadata = uf.read_file(data)
             except (ValueError, KeyError, TypeError) as exc:
                 raise InvalidRequest(400, f"Invalid model update: {exc}") from exc
+            shard = metadata.get("shard_index")
+            if (shard != str(worker.get("assigned_shard")) or
+                    self.state["shard_claims"].get(shard) != worker_id):
+                raise InvalidRequest(409, "Worker does not own this slice in the current round")
+            if shard in self.state["updates"]:
+                raise InvalidRequest(409, "Slice update already submitted")
             if (metadata.get("worker_id") != worker_id or
                     metadata.get("round_id") != str(round_id) or
                     metadata.get("base_version") != str(self.state["model_version"])):
                 raise InvalidRequest(400, "Update identity, round, or model version mismatch")
-            path = f"updates/r{round_id}/{worker_id}.safetensors"
+            path = f"updates/r{round_id}/s{shard}-{worker_id}.safetensors"
             self.artifacts.write(path, data)
             return {"status": "uploaded", "path": path}
 
@@ -310,30 +369,33 @@ class Coordinator:
         try:
             round_id = int(payload["round_id"])
             version = int(payload["model_version"])
+            shard = str(int(payload["shard_index"]))
         except (KeyError, TypeError, ValueError) as exc:
-            raise InvalidRequest(400, "round_id and model_version are required") from exc
+            raise InvalidRequest(400, "round_id, model_version, and shard_index are required") from exc
         with self.lock:
             state = copy.deepcopy(self.state)
             worker_id, worker = self._worker(state, fingerprint)
             if round_id == state["round_id"] - 1 and worker_id in state["last_round_workers"]:
                 return {"status": "duplicate", "round_id": round_id}
             if (round_id != state["round_id"] or version != state["model_version"] or
-                    worker["assigned_round"] != round_id):
+                    worker["assigned_round"] != round_id or
+                    str(worker.get("assigned_shard")) != shard or
+                    state["shard_claims"].get(shard) != worker_id):
                 raise InvalidRequest(409, "Update belongs to a stale assignment")
-            if worker_id in state["updates"]:
+            if shard in state["updates"]:
                 return {"status": "duplicate", "round_id": round_id}
-            path = f"updates/r{round_id}/{worker_id}.safetensors"
+            path = f"updates/r{round_id}/s{shard}-{worker_id}.safetensors"
             try:
                 self.artifacts.read(path)
             except (FileNotFoundError, HTTPError) as exc:
                 if isinstance(exc, HTTPError) and exc.code != 404:
                     raise
                 raise InvalidRequest(400, "Upload the update file first") from exc
-            state["updates"][worker_id] = {"path": path}
+            state["updates"][shard] = {"path": path, "worker_id": worker_id}
             worker["last_heartbeat"] = self.clock()
-            if len(state["updates"]) >= self.required_updates or (
-                self.clock() - state["round_started"] >= self.round_seconds
-            ):
+            # Let the next task request decide whether a timed-out slice can be
+            # taken over; closing here would discard a survivor's chance to help.
+            if len(state["updates"]) >= self.ml_config["num_shards"]:
                 self._finish_round(state, self.clock())
             self._save(state)
             return {"status": "accepted", "round_id": round_id}
@@ -389,4 +451,7 @@ class Coordinator:
                 "last_aggregate": self.state["last_aggregate"],
                 "model_version": self.state.get("model_version"),
                 "last_rejected": self.state.get("last_rejected", {}),
+                "slice_claims": self.state.get("shard_claims", {}),
+                "completed_slices": list(self.state["updates"]) if self.artifacts else [],
+                "last_round_slices": self.state.get("last_round_slices", {}),
             }

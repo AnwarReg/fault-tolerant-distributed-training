@@ -100,11 +100,11 @@ The coordinator metadata update may need the reset shown above before its new en
 
 Repeat the inspection for `training-worker-b`. After enrollment, systemd keeps the worker running across SSH disconnects and restarts it after a failure; it exits after the configured number of rounds. The service starts again after a VM reboot. The workers use HTTPS routes on the coordinator to transfer models and updates; they have no direct Cloud Storage permissions. Laptop workers still use the manual invitation flow above because they have no Google VM identity.
 
-For a first run, watch the coordinator status and verify `models/v1.safetensors` appears in the artifact bucket. Stop a worker with `sudo systemctl stop training-worker` and bring it back with `sudo systemctl start training-worker`. Today the coordinator skips a missing worker's data slice after the round deadline; automatic reassignment of that slice is a separate feature. Do not claim that takeover has been tested or implemented yet.
+For a first run, watch the coordinator status and verify `models/v1.safetensors` appears in the artifact bucket. Stop one worker with `sudo systemctl stop training-worker`. After its heartbeat expires, the other worker can receive the missing slice in the same round. Check `slice_claims` during the round and `last_round_slices` afterward in the coordinator admin status. Bring the stopped worker back with `sudo systemctl start training-worker`; a stale update from its old assignment is rejected. Takeover has local tests but still needs a cloud run before presenting it as verified in GCP. For a takeover demo, use `worker_rounds=0` so the surviving service keeps polling for extra tasks.
 
 ## Failure demo
 
-1. Stop one worker process. The other can still submit. Once 45 seconds have passed, its next task request finishes the round without the missing worker.
+1. Stop one worker process. The other submits its own slice, then claims the missing slice after the heartbeat timeout and trains it from the same model version.
 2. Restart the stopped worker. Its next request makes it live again. Stale results are rejected.
 3. Restart the coordinator VM. systemd starts the app again, and the app reloads state/coordinator.json from the artifact bucket.
 4. Compare admin/status before and after. The round and last aggregate should survive.

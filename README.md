@@ -15,7 +15,7 @@ A small distributed training system built for a distributed systems course. A co
         v
     Cloud Storage artifact bucket
 
-The coordinator assigns numbered rounds, accepts worker updates, tracks heartbeats, combines available updates after two results or a deadline, and saves its state to Cloud Storage. A restarted coordinator loads that state and continues. One-time invitations enroll workers for client certificates through Google Certificate Authority Service.
+The coordinator assigns numbered rounds and data slices, accepts worker updates, tracks heartbeats, and saves its state to Cloud Storage. When a worker stops reporting, another worker can train its missing slice before the round closes. A restarted coordinator loads the saved state and continues. One-time invitations enroll laptop workers for client certificates through Google Certificate Authority Service.
 
 The VM has no public IP. IAP and OS Login provide administrative SSH access. Terraform defines the network, VM, bucket, load balancer, firewall rules, and certificate trust configuration.
 
@@ -35,7 +35,7 @@ The VM has no public IP. IAP and OS Login provide administrative SSH access. Ter
 
 The code supports model-file rounds, but the ML path has not yet run on two real laptops or in GCP. The existing private VM foundation has been applied; the HTTPS edge and managed worker CA still require deployment. The project targets two workers and light training. Cloud Storage holds coordinator checkpoints, model versions, and worker updates; no SQL database is required for this scope.
 
-The system handles a missing worker by completing a round after a deadline. It can recover after a coordinator process or VM restart once the VM is running again. It does not automatically replace a stopped VM or provide zero-downtime coordinator failover.
+The coordinator reassigns a missing worker's unsubmitted data slice to a live worker after the heartbeat timeout. The live worker trains that slice from the same model version, so takeover takes extra time. A late result from the original worker is rejected. The coordinator can recover after its process or VM restarts once the VM is running again. It does not automatically replace a stopped VM or provide zero-downtime coordinator failover.
 
 ## Local checks
 

@@ -3,6 +3,7 @@
 import tempfile
 import unittest
 import json
+import copy
 import threading
 from array import array
 from http.server import ThreadingHTTPServer
@@ -34,10 +35,17 @@ class MlRoundTests(unittest.TestCase):
                            artifacts=self.artifacts, ml_config={"local_steps": 1},
                            worker_base_url="http://127.0.0.1:8000")
 
-    def update(self, worker_id, delta, round_id=1, version=0):
+    def update(self, worker_id, delta, round_id=1, version=0, shard=None):
+        shard = {"alice": 0, "bob": 1}[worker_id] if shard is None else shard
         return uf.write_file({"w": ([1], array("f", [delta]))}, {
             "worker_id": worker_id, "round_id": round_id,
-            "base_version": version, "num_samples": 10,
+            "base_version": version, "shard_index": shard, "num_samples": 10,
+        })
+
+    def submit(self, worker_id, round_id=1, version=0, shard=None):
+        shard = {"alice": 0, "bob": 1}[worker_id] if shard is None else shard
+        return self.coordinator.submit_ml(f"local:{worker_id}", {
+            "round_id": round_id, "model_version": version, "shard_index": shard,
         })
 
     def test_two_updates_create_model_then_restart(self):
@@ -48,7 +56,7 @@ class MlRoundTests(unittest.TestCase):
         self.assertEqual(alice["model_version"], 0)
         for worker, delta in (("alice", 2), ("bob", 4)):
             self.coordinator.upload_update(f"local:{worker}", 1, self.update(worker, delta))
-            self.coordinator.submit_ml(f"local:{worker}", {"round_id": 1, "model_version": 0})
+            self.submit(worker)
         model, _ = uf.read_file(self.artifacts.read("models/v1.safetensors"))
         self.assertAlmostEqual(model["w"][1][0], 7)
         restarted = self.new_coordinator()
@@ -60,12 +68,14 @@ class MlRoundTests(unittest.TestCase):
         with self.assertRaises(InvalidRequest):
             self.coordinator.upload_update("local:alice", 1, self.update("alice", 2, version=9))
         self.coordinator.upload_update("local:alice", 1, self.update("alice", float("nan")))
-        self.coordinator.submit_ml("local:alice", {"round_id": 1, "model_version": 0})
-        self.now += 46
+        self.submit("alice")
+        self.now += 30
+        self.coordinator.heartbeat("local:bob")
+        self.now += 16
         next_task = self.coordinator.get_task("local:alice")
         self.assertEqual(next_task["round_id"], 2)
         self.assertEqual(next_task["model_version"], 0)
-        self.assertIn("alice", self.coordinator.status()["last_rejected"])
+        self.assertIn("alice/s0", self.coordinator.status()["last_rejected"])
 
     def test_binary_http_routes_transfer_update_and_model(self):
         # Exercise the same GET, PUT, and JSON commit order used by the ML worker.
@@ -89,7 +99,8 @@ class MlRoundTests(unittest.TestCase):
         for worker, delta in (("alice", 2), ("bob", 4)):
             call("/v1/update/1", worker, self.update(worker, delta), "PUT")
             call("/v1/result", worker,
-                 json.dumps({"round_id": 1, "model_version": 0}).encode(), "POST")
+                 json.dumps({"round_id": 1, "model_version": 0,
+                             "shard_index": {"alice": 0, "bob": 1}[worker]}).encode(), "POST")
         self.assertEqual(self.coordinator.status()["model_version"], 1)
 
     def test_update_larger_than_json_limit(self):
@@ -98,22 +109,68 @@ class MlRoundTests(unittest.TestCase):
         self.artifacts.write("models/v0.safetensors", uf.write_file({"w": ([20000], values)}))
         self.coordinator.get_task("local:alice")
         update = uf.write_file({"w": ([20000], values)}, {
-            "worker_id": "alice", "round_id": 1, "base_version": 0, "num_samples": 10,
+            "worker_id": "alice", "round_id": 1, "base_version": 0,
+            "shard_index": 0, "num_samples": 10,
         })
         self.assertGreater(len(update), 65536)
         self.coordinator.upload_update("local:alice", 1, update)
-        self.assertEqual(self.artifacts.read("updates/r1/alice.safetensors"), update)
+        self.assertEqual(self.artifacts.read("updates/r1/s0-alice.safetensors"), update)
 
     def test_pending_update_survives_restart(self):
         self.coordinator.get_task("local:alice")
         self.coordinator.get_task("local:bob")
         self.coordinator.upload_update("local:alice", 1, self.update("alice", 2))
-        self.coordinator.submit_ml("local:alice", {"round_id": 1, "model_version": 0})
+        self.submit("alice")
         restarted = self.new_coordinator()
         self.assertEqual(restarted.status()["pending_updates"], 1)
         restarted.upload_update("local:bob", 1, self.update("bob", 4))
-        restarted.submit_ml("local:bob", {"round_id": 1, "model_version": 0})
+        restarted.submit_ml("local:bob", {"round_id": 1, "model_version": 0,
+                                           "shard_index": 1})
         self.assertEqual(restarted.status()["model_version"], 1)
+
+    def test_survivor_takes_missing_slice_once(self):
+        # A live worker finishes its own slice, then claims a peer's stale assignment.
+        self.coordinator.get_task("local:alice")
+        self.coordinator.get_task("local:bob")
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        self.submit("bob")
+        self.assertEqual(self.coordinator.get_task("local:bob")["status"], "waiting")
+        self.now += 21
+        restarted = self.new_coordinator()
+        takeover = restarted.get_task("local:bob")
+        self.assertEqual((takeover["round_id"], takeover["shard_index"]), (1, 0))
+        with self.assertRaises(InvalidRequest):
+            restarted.upload_update("local:alice", 1, self.update("alice", 2))
+        restarted.upload_update("local:bob", 1, self.update("bob", 2, shard=0))
+        restarted.submit_ml("local:bob", {"round_id": 1, "model_version": 0,
+                                           "shard_index": 0})
+        model, _ = uf.read_file(self.artifacts.read("models/v1.safetensors"))
+        self.assertAlmostEqual(model["w"][1][0], 7)
+        self.assertEqual(restarted.status()["pending_updates"], 0)
+        self.assertEqual(restarted.status()["last_round_slices"], {"1": "bob", "0": "bob"})
+
+    def test_deadline_allows_takeover_time(self):
+        # The round deadline must not erase a ready survivor's missing slice.
+        self.coordinator.get_task("local:alice")
+        self.coordinator.get_task("local:bob")
+        self.now += 180
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        self.submit("bob")
+        task = self.coordinator.get_task("local:bob")
+        self.assertEqual((task["round_id"], task["shard_index"]), (1, 0))
+        self.assertEqual(self.coordinator.state["round_started"], self.now)
+
+    def test_takeover_when_second_worker_never_joins(self):
+        # A missing VM may never enroll, so its unowned slice must still run.
+        state = copy.deepcopy(self.coordinator.state)
+        del state["workers"]["alice"]
+        del state["shard_assignments"]["alice"]
+        self.coordinator._save(state)
+        self.assertEqual(self.coordinator.get_task("local:bob")["shard_index"], 1)
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        self.submit("bob")
+        self.now += 21
+        self.assertEqual(self.coordinator.get_task("local:bob")["shard_index"], 0)
 
 
 if __name__ == "__main__":
