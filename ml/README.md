@@ -70,10 +70,46 @@ A slow worker is either waited for (`--slow-policy wait`) or skipped at a deadli
 GPU: the installed torch is the CPU build. For the RTX 4060, install the CUDA build
 (`pip install torch --index-url https://download.pytorch.org/whl/cu128`); `device="auto"` picks it up.
 
-## First findings (quick runs, 4 workers, 200 steps each, 1 seed: smoke tests, not results)
+## Results (full sweep, 4 workers, 2000 local steps each, 3 seeds, mean +- std test accuracy)
 
-- Baseline, 1000 steps on one machine: 62% test accuracy.
-- H=1 with DiLoCo's outer optimizer: 15%. The same with plain averaging: 49%. DiLoCo's outer
-  momentum (lr 0.7, m 0.9) is tuned for rare syncs and is too aggressive when applied every step,
-  so the sync sweep runs both outer optimizers at every H.
-- A full CPU sweep (`sweep.py all`, 3 seeds) is a few hours; the CUDA build of torch should cut that a lot.
+Run on Dec 3 2026 in the simulator (`python sweep.py all`, one process per seed on an RTX 4060
+laptop GPU, about 75 min total). `sim_time` uses the defaults `--step-time 0.05 --comm-time 1.0`,
+not a measured network yet. Result JSONs are in `results/` (not committed); charts are in `figures/`.
+
+**Sync interval (H local steps between syncs)**
+
+| H | FedAvg (avg) | DiLoCo (nesterov) | sim_time |
+| --- | --- | --- | --- |
+| 1 | 0.735 +- 0.005 | 0.317 +- 0.188 | 2100 s |
+| 10 | 0.748 +- 0.012 | **0.767 +- 0.005** | 300 s |
+| 50 | 0.742 +- 0.005 | 0.760 +- 0.003 | 140 s |
+| 200 | 0.739 +- 0.002 | 0.734 +- 0.005 | 110 s |
+| 500 | 0.734 +- 0.002 | 0.718 +- 0.003 | 104 s |
+
+- Syncing rarely costs almost nothing: DiLoCo at H=50 beats every-step averaging (76.0% vs 73.5%)
+  in 1/15 of the simulated time.
+- DiLoCo's outer momentum is unstable at H=1 (one seed near chance), so H=1 should be compared
+  against plain averaging. DiLoCo's advantage disappears by H=200.
+
+The remaining grids all use DiLoCo with H=50.
+
+**Worker failures** (chance per worker per round of going down):
+0% 0.759 +- 0.005, 5% 0.752 +- 0.005, 10% 0.736 +- 0.018, 20% 0.709 +- 0.013, 30% 0.697 +- 0.004.
+Accuracy falls off gradually, about 2 points per 10% failure rate.
+
+**Stragglers** (4x slower workers):
+
+| slow rate | wait | skip at deadline |
+| --- | --- | --- |
+| 10% | 0.760 +- 0.002 | 0.754 +- 0.004 |
+| 30% | 0.761 +- 0.005 | 0.736 +- 0.009 |
+
+Waiting keeps accuracy flat but costs time. Skipping is nearly free at 10% slow and costs about
+2.5 points at 30%.
+
+**Guardrails** (5% of updates corrupted): screening and rollback on 0.756 +- 0.004, off
+0.100 +- 0.000 (all three seeds collapse to chance). This is the clearest result: without
+screening, corrupted updates destroy the model.
+
+Not yet done: `baseline.py` at matching budgets (2000 and 8000 steps) for context, and
+`sim_time` with a measured `--comm-time` from the real deployment.
