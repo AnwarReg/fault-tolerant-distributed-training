@@ -111,5 +111,12 @@ Waiting keeps accuracy flat but costs time. Skipping is nearly free at 10% slow 
 0.100 +- 0.000 (all three seeds collapse to chance). This is the clearest result: without
 screening, corrupted updates destroy the model.
 
-Not yet done: `baseline.py` at matching budgets (2000 and 8000 steps) for context, and
-`sim_time` with a measured `--comm-time` from the real deployment.
+**Single-machine baseline** (`baseline.py`, 3 seeds): 2000 steps 0.694 +- 0.007, 8000 steps
+0.786 +- 0.009.
+
+- Same wall-clock (2000 sequential steps): 4 workers with DiLoCo at H=50 beat one machine by about
+  6.5 points (76.0% vs 69.4%).
+- Same total compute (8000 steps): one machine is about 2.6 points ahead (78.6% vs 76.0%; the best
+  distributed setting, H=10, is 1.9 behind). That gap is the accuracy cost of splitting the work.
+
+Not yet done: `sim_time` with a measured `--comm-time` from the real deployment.
