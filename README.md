@@ -15,7 +15,7 @@ A small distributed training system built for a distributed systems course. A co
         v
     Cloud Storage artifact bucket
 
-The coordinator assigns numbered rounds and data slices, accepts worker updates, tracks heartbeats, and saves its state to Cloud Storage. When a worker stops reporting, another worker can train its missing slice before the round closes. A restarted coordinator loads the saved state and continues. One-time invitations enroll laptop workers for client certificates through Google Certificate Authority Service.
+The coordinator assigns numbered rounds and data slices, accepts worker updates, tracks heartbeats, and saves its state to Cloud Storage. When a worker stops reporting, the round closes without its slice and the coordinator averages the updates that arrived. A restarted coordinator loads the saved state and continues. One-time invitations enroll laptop workers for client certificates through Google Certificate Authority Service.
 
 The VM has no public IP. IAP and OS Login provide administrative SSH access. Terraform defines the network, VM, bucket, load balancer, firewall rules, and certificate trust configuration.
 
@@ -35,7 +35,7 @@ The VM has no public IP. IAP and OS Login provide administrative SSH access. Ter
 
 The code supports model-file rounds, but the ML path has not yet run on two real laptops or in GCP. The existing private VM foundation has been applied; the HTTPS edge and managed worker CA still require deployment. The project targets two workers and light training. Cloud Storage holds coordinator checkpoints, model versions, and worker updates; no SQL database is required for this scope.
 
-The coordinator reassigns a missing worker's unsubmitted data slice to a live worker after the heartbeat timeout. Workers also report completed optimizer steps; a worker that keeps sending heartbeats without completing a step for the configured progress timeout can lose its slice. The live worker trains that slice from the same model version, so takeover takes extra time. A late result from the original worker is rejected. The coordinator can recover after its process or VM restarts once the VM is running again. It does not automatically replace a stopped VM or provide zero-downtime coordinator failover.
+By default (`failure_policy = "drop"`), once every slice has either submitted or belongs to an unavailable worker, the coordinator closes the round and combines the updates it received, weighted by sample count. A worker is unavailable after the heartbeat timeout, or when it keeps sending heartbeats without completing a step for the configured progress timeout. The dropped slice is not trained that round; its owner trains it again when it rejoins, starting from the latest model. A late result from the original worker is rejected. Setting `failure_policy = "reassign"` instead has a live worker train the missing slice in the same round, which keeps every slice in each update at the cost of a longer round. `node-failure-policy.md` explains the choice. The coordinator can recover after its process or VM restarts once the VM is running again. It does not automatically replace a stopped VM or provide zero-downtime coordinator failover.
 
 ## Local checks
 
@@ -60,7 +60,7 @@ For a local CNN run, install `ml/requirements.txt` on the worker machine and cre
 
 Run the two worker commands in separate terminals. The first run downloads CIFAR-10 into `ml/data/`. The coordinator stores binary files under `artifacts/`; its JSON checkpoint holds paths and version numbers. To start a new experiment, use a fresh state file and artifact directory.
 
-For cloud ML mode, generate `models/v0.safetensors` on a laptop, upload it to the artifact bucket, then set `enable_ml_training = true` in Terraform and apply. The VM needs only Python's standard library. Worker traffic uses the HTTPS load balancer and client certificates; model and update files pass through the coordinator's binary routes. An ML round waits until every data slice submits; heartbeats determine when unfinished slices may be reassigned.
+For cloud ML mode, generate `models/v0.safetensors` on a laptop, upload it to the artifact bucket, then set `enable_ml_training = true` in Terraform and apply. The VM needs only Python's standard library. Worker traffic uses the HTTPS load balancer and client certificates; model and update files pass through the coordinator's binary routes. An ML round closes when every data slice submits or belongs to an unavailable worker; heartbeats and step progress decide which workers are unavailable.
 
 Set `enable_cloud_workers = true` to create two private CPU worker VMs that run unattended. Their outbound traffic uses Cloud NAT, while SSH remains IAP-only. On first boot, each VM proves its Google VM identity, creates its private key, and enrolls for its own certificate automatically; see [infra/DEPLOY.md](infra/DEPLOY.md). The worker service runs a configured number of rounds and retains its data cache on the VM disk.
 

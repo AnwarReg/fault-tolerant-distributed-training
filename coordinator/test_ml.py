@@ -30,11 +30,15 @@ class MlRoundTests(unittest.TestCase):
         self.coordinator.register_local_worker("alice")
         self.coordinator.register_local_worker("bob")
 
-    def new_coordinator(self, progress_timeout_seconds=300):
+    def new_coordinator(self, progress_timeout_seconds=300, failure_policy="drop"):
         return Coordinator(self.store, clock=self.clock, local_mode=True,
                            artifacts=self.artifacts, ml_config={"local_steps": 1},
                            worker_base_url="http://127.0.0.1:8000",
-                           progress_timeout_seconds=progress_timeout_seconds)
+                           progress_timeout_seconds=progress_timeout_seconds,
+                           failure_policy=failure_policy)
+
+    def use_reassign(self):
+        self.coordinator = self.new_coordinator(failure_policy="reassign")
 
     def update(self, worker_id, delta, round_id=1, version=0, shard=None):
         shard = {"alice": 0, "bob": 1}[worker_id] if shard is None else shard
@@ -135,13 +139,14 @@ class MlRoundTests(unittest.TestCase):
 
     def test_survivor_takes_missing_slice_once(self):
         # A live worker finishes its own slice, then claims a peer's stale assignment.
+        self.use_reassign()
         self.coordinator.get_task("local:alice")
         self.coordinator.get_task("local:bob")
         self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
         self.submit("bob")
         self.assertEqual(self.coordinator.get_task("local:bob")["status"], "waiting")
         self.now += 21
-        restarted = self.new_coordinator()
+        restarted = self.new_coordinator(failure_policy="reassign")
         takeover = restarted.get_task("local:bob")
         self.assertEqual((takeover["round_id"], takeover["shard_index"]), (1, 0))
         with self.assertRaises(InvalidRequest):
@@ -156,6 +161,7 @@ class MlRoundTests(unittest.TestCase):
 
     def test_round_waits_for_active_takeover_without_a_deadline(self):
         # A late task request cannot close a round while takeover work is alive.
+        self.use_reassign()
         self.coordinator.get_task("local:alice")
         self.coordinator.get_task("local:bob")
         self.now += 180
@@ -174,6 +180,7 @@ class MlRoundTests(unittest.TestCase):
 
     def test_takeover_when_second_worker_never_joins(self):
         # A missing VM may never enroll, so its unowned slice must still run.
+        self.use_reassign()
         state = copy.deepcopy(self.coordinator.state)
         del state["workers"]["alice"]
         del state["shard_assignments"]["alice"]
@@ -186,7 +193,7 @@ class MlRoundTests(unittest.TestCase):
 
     def test_live_but_stuck_worker_loses_its_slice(self):
         # Repeated heartbeats with the same step keep a worker live, but not productive.
-        coordinator = self.new_coordinator(progress_timeout_seconds=30)
+        coordinator = self.new_coordinator(progress_timeout_seconds=30, failure_policy="reassign")
         coordinator.ml_config["local_steps"] = 2
         coordinator.get_task("local:alice")
         coordinator.get_task("local:bob")
@@ -205,7 +212,7 @@ class MlRoundTests(unittest.TestCase):
         self.assertEqual(coordinator.get_task("local:bob")["status"], "waiting")
         self.now += 15
         coordinator.heartbeat("local:alice", progress)
-        coordinator = self.new_coordinator(progress_timeout_seconds=30)
+        coordinator = self.new_coordinator(progress_timeout_seconds=30, failure_policy="reassign")
         takeover = coordinator.get_task("local:bob")
         self.assertEqual(takeover["shard_index"], 0)
         self.assertEqual(coordinator.status()["live_workers"], 2)
@@ -213,6 +220,115 @@ class MlRoundTests(unittest.TestCase):
         self.assertEqual(coordinator.status()["slice_claims"]["0"], "bob")
         with self.assertRaises(InvalidRequest):
             coordinator.upload_update("local:alice", 1, self.update("alice", 2))
+
+    # Drop policy (the default): a dead worker's slice is left out of the round.
+
+    def test_drop_closes_round_without_dead_worker(self):
+        self.coordinator.get_task("local:alice")
+        self.coordinator.get_task("local:bob")
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        self.submit("bob")
+        # Alice may only be slow until her heartbeat expires.
+        self.now += 15
+        self.assertEqual(self.coordinator.get_task("local:bob")["status"], "waiting")
+        self.now += 6
+        task = self.coordinator.get_task("local:bob")
+        self.assertEqual((task["round_id"], task["shard_index"], task["model_version"]), (2, 1, 1))
+        # Only Bob's delta is averaged: divide by updates received, not by slices.
+        model, _ = uf.read_file(self.artifacts.read("models/v1.safetensors"))
+        self.assertAlmostEqual(model["w"][1][0], 6)
+        status = self.coordinator.status()
+        self.assertEqual(status["last_round_dropped"], ["0"])
+        self.assertEqual(status["last_round_slices"], {"1": "bob"})
+        self.assertEqual(status["failure_policy"], "drop")
+
+    def test_drop_never_offers_a_peers_slice(self):
+        self.coordinator.get_task("local:alice")
+        self.coordinator.get_task("local:bob")
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        self.submit("bob")
+        self.now += 21
+        task = self.coordinator.get_task("local:bob")
+        self.assertNotEqual(task.get("shard_index"), 0)
+        self.assertEqual(self.coordinator.status()["slice_claims"], {"1": "bob"})
+
+    def test_drop_waits_for_a_live_worker(self):
+        self.coordinator.get_task("local:alice")
+        self.coordinator.get_task("local:bob")
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        self.submit("bob")
+        for _ in range(5):
+            self.now += 15
+            self.coordinator.heartbeat("local:alice")
+            self.assertEqual(self.coordinator.get_task("local:bob")["status"], "waiting")
+        self.coordinator.upload_update("local:alice", 1, self.update("alice", 2))
+        self.submit("alice")
+        self.assertEqual(self.coordinator.status()["round_id"], 2)
+        self.assertEqual(self.coordinator.status()["last_round_dropped"], [])
+
+    def test_drop_rejects_late_result_and_rejoin_keeps_slice(self):
+        self.coordinator.get_task("local:alice")
+        self.coordinator.get_task("local:bob")
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        self.submit("bob")
+        self.now += 21
+        self.coordinator.get_task("local:bob")
+        # Alice was only slow: her round-1 work arrives after the round closed.
+        with self.assertRaises(InvalidRequest):
+            self.coordinator.upload_update("local:alice", 1, self.update("alice", 2))
+        rejoin = self.coordinator.get_task("local:alice")
+        self.assertEqual((rejoin["round_id"], rejoin["shard_index"], rejoin["model_version"]), (2, 0, 1))
+
+    def test_drop_closes_on_submit_when_peer_already_dead(self):
+        self.coordinator.get_task("local:alice")
+        self.coordinator.get_task("local:bob")
+        self.now += 25
+        self.coordinator.heartbeat("local:bob")
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        self.assertEqual(self.submit("bob")["status"], "accepted")
+        self.assertEqual(self.coordinator.status()["round_id"], 2)
+
+    def test_drop_skips_stuck_worker(self):
+        coordinator = self.new_coordinator(progress_timeout_seconds=30)
+        coordinator.ml_config["local_steps"] = 2
+        coordinator.get_task("local:alice")
+        coordinator.get_task("local:bob")
+        progress = {"round_id": 1, "shard_index": 0, "steps_completed": 1}
+        coordinator.heartbeat("local:alice", progress)
+        coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        coordinator.submit_ml("local:bob", {"round_id": 1, "model_version": 0, "shard_index": 1})
+        # Alice keeps sending heartbeats, but her step count stops at 1.
+        for _ in range(2):
+            self.now += 10
+            coordinator.heartbeat("local:alice", progress)
+            self.assertEqual(coordinator.get_task("local:bob")["round_id"], 1)
+        self.now += 11
+        coordinator.heartbeat("local:alice", progress)
+        self.assertEqual(coordinator.get_task("local:bob")["round_id"], 2)
+        self.assertEqual(coordinator.status()["last_round_dropped"], ["0"])
+
+    def test_drop_with_worker_that_never_joins(self):
+        state = copy.deepcopy(self.coordinator.state)
+        del state["workers"]["alice"]
+        del state["shard_assignments"]["alice"]
+        self.coordinator._save(state)
+        self.coordinator.get_task("local:bob")
+        self.coordinator.upload_update("local:bob", 1, self.update("bob", 4))
+        self.submit("bob")
+        self.now += 21
+        self.assertEqual(self.coordinator.get_task("local:bob")["round_id"], 2)
+
+    def test_drop_never_closes_an_empty_round(self):
+        self.coordinator.get_task("local:alice")
+        self.coordinator.get_task("local:bob")
+        self.now += 100
+        self.assertEqual(self.coordinator.status()["round_id"], 1)
+        self.assertEqual(self.coordinator.get_task("local:bob")["round_id"], 1)
+        self.assertEqual(self.coordinator.status()["model_version"], 0)
+
+    def test_unknown_failure_policy_is_rejected(self):
+        with self.assertRaises(ValueError):
+            self.new_coordinator(failure_policy="retry")
 
 
 if __name__ == "__main__":

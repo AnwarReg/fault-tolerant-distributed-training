@@ -8,7 +8,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Event, Thread
 
-from core import Coordinator, InvalidRequest
+from core import FAILURE_POLICIES, Coordinator, InvalidRequest
 from gcp import CertificateIssuer, GcsArtifacts, GcsStore, LocalArtifacts, LocalStore
 from vm_identity import GoogleVmIdentityVerifier
 
@@ -146,6 +146,9 @@ def main(argv=None):
     parser.add_argument("--required-updates", type=int, default=2)
     parser.add_argument("--local-steps", type=int, default=50)
     parser.add_argument("--progress-timeout-seconds", type=int, default=300)
+    parser.add_argument("--failure-policy", choices=FAILURE_POLICIES, default="drop",
+                        help="drop: close a round without a dead worker's slice; "
+                             "reassign: a survivor trains it in the same round")
     args = parser.parse_args(argv)
     if (args.round_seconds < 1 or args.required_updates < 1 or args.local_steps < 1 or
             args.progress_timeout_seconds < 1):
@@ -165,6 +168,7 @@ def main(argv=None):
             worker_base_url="http://127.0.0.1:8000", round_seconds=args.round_seconds,
             required_updates=args.required_updates,
             progress_timeout_seconds=args.progress_timeout_seconds,
+            failure_policy=args.failure_policy,
         )
         listeners = [("local", "127.0.0.1", 8000)]
     else:
@@ -188,6 +192,7 @@ def main(argv=None):
             round_seconds=int(os.getenv("ROUND_SECONDS", "45")),
             required_updates=int(os.getenv("REQUIRED_UPDATES", "2")),
             progress_timeout_seconds=int(os.getenv("PROGRESS_TIMEOUT_SECONDS", "300")),
+            failure_policy=os.getenv("FAILURE_POLICY", "drop"),
             vm_verifier=vm_verifier,
         )
         listeners = [

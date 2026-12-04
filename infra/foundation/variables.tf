@@ -60,6 +60,17 @@ variable "progress_timeout_seconds" {
   }
 }
 
+variable "failure_policy" {
+  description = "What an ML round does about a dead worker: drop its slice for that round, or reassign it to a survivor."
+  type        = string
+  default     = "drop"
+
+  validation {
+    condition     = contains(["drop", "reassign"], var.failure_policy)
+    error_message = "failure_policy must be \"drop\" or \"reassign\"."
+  }
+}
+
 variable "required_updates" {
   description = "Expected worker count and number of CIFAR-10 shards."
   type        = number

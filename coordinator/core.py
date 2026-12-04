@@ -18,6 +18,9 @@ DEFAULT_ML_CONFIG = {
     "local_steps": 50, "batch_size": 64, "inner_optimizer": "adamw",
     "inner_lr": 0.001, "weight_decay": 0.0, "dirichlet_alpha": 0.5,
 }
+# "drop": close a round without a dead worker's slice; the owner trains it again on rejoin.
+# "reassign": a survivor trains the dead worker's slice in the same round.
+FAILURE_POLICIES = ("drop", "reassign")
 
 
 class InvalidRequest(Exception):
@@ -31,7 +34,10 @@ class Coordinator:
     def __init__(self, store, issuer=None, clock=time.time, round_seconds=45,
                  heartbeat_seconds=20, required_updates=2, local_mode=False,
                  artifacts=None, ml_config=None, worker_base_url="", vm_verifier=None,
-                 progress_timeout_seconds=300):
+                 progress_timeout_seconds=300, failure_policy="drop"):
+        if failure_policy not in FAILURE_POLICIES:
+            raise ValueError(f"failure_policy must be one of {FAILURE_POLICIES}")
+        self.failure_policy = failure_policy
         self.store = store
         self.issuer = issuer
         self.local_mode = local_mode
@@ -141,6 +147,10 @@ class Coordinator:
                 state["recent_accepted_norms"] + [norms[key] for key, _, _ in accepted]
             )[-50:]
         state["last_rejected"] = rejected
+        state["last_round_dropped"] = [
+            str(shard) for shard in range(self.ml_config["num_shards"])
+            if str(shard) not in state["updates"]
+        ]
         state["last_round_workers"] = [entry["worker_id"] for entry in state["updates"].values()]
         state["last_round_slices"] = {
             shard: entry["worker_id"] for shard, entry in state["updates"].items()
@@ -160,6 +170,20 @@ class Coordinator:
                 raise InvalidRequest(409, "All training shards are assigned")
             assignments[worker_id] = min(available)
         return assignments[worker_id]
+
+    def _drop_ready(self, state, now):
+        # Under "drop", close once every slice is submitted or held by an unavailable
+        # worker. At least one update is required, so a round never closes empty.
+        if self.failure_policy != "drop" or not state["updates"]:
+            return False
+        owners = {index: name for name, index in state["shard_assignments"].items()}
+        for shard in range(self.ml_config["num_shards"]):
+            if str(shard) in state["updates"]:
+                continue
+            holder = state["shard_claims"].get(str(shard), owners.get(shard))
+            if not self._holder_unavailable(state, holder, shard, now):
+                return False
+        return True
 
     def _holder_unavailable(self, state, holder, shard, now):
         # Missed heartbeats detect a lost worker. Unchanged step counts detect a
@@ -283,6 +307,8 @@ class Coordinator:
                 self._finish_round(state, now)
             worker["last_heartbeat"] = now
             shard_index = None
+            if self.artifacts and self._drop_ready(state, now):
+                self._finish_round(state, now)
             if self.artifacts:
                 # Offer a worker its usual slice first. Once it finishes, a dead peer's
                 # unsubmitted slice can be claimed without changing permanent ownership.
@@ -291,7 +317,7 @@ class Coordinator:
                 done = state["updates"]
                 if str(own_shard) not in done and claims.get(str(own_shard), worker_id) == worker_id:
                     shard_index = own_shard
-                else:
+                elif self.failure_policy == "reassign":
                     owners = {index: name for name, index in state["shard_assignments"].items()}
                     for candidate in range(self.ml_config["num_shards"]):
                         holder = claims.get(str(candidate), owners.get(candidate))
@@ -393,10 +419,11 @@ class Coordinator:
                 raise InvalidRequest(400, "Upload the update file first") from exc
             state["updates"][shard] = {"path": path, "worker_id": worker_id}
             worker["last_heartbeat"] = self.clock()
-            # Let the next task request decide whether a timed-out slice can be
-            # taken over; closing here would discard a survivor's chance to help.
-            if len(state["updates"]) >= self.ml_config["num_shards"]:
-                self._finish_round(state, self.clock())
+            # Under "reassign", let the next task request decide whether a timed-out
+            # slice can be taken over; closing here would discard a survivor's chance to help.
+            now = self.clock()
+            if len(state["updates"]) >= self.ml_config["num_shards"] or self._drop_ready(state, now):
+                self._finish_round(state, now)
             self._save(state)
             return {"status": "accepted", "round_id": round_id}
 
@@ -472,6 +499,8 @@ class Coordinator:
                 "slice_claims": self.state.get("shard_claims", {}),
                 "completed_slices": list(self.state["updates"]) if self.artifacts else [],
                 "last_round_slices": self.state.get("last_round_slices", {}),
+                "last_round_dropped": self.state.get("last_round_dropped", []),
+                "failure_policy": self.failure_policy if self.artifacts else None,
                 "worker_progress": {
                     worker_id: {
                         "round_id": worker.get("assigned_round"),

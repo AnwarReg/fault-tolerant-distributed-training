@@ -45,9 +45,10 @@ rollback and for evaluating accuracy afterwards.
 
 - Every worker downloads CIFAR-10 itself and computes its own slice from
   `(num_shards, shard_index, shard_mode, data_seed)`, so no data is sent.
-- The coordinator keeps each worker's usual `shard_index` fixed. After a heartbeat timeout,
-  a live worker may receive an unsubmitted slice as an extra task in the same round.
-  The original worker returns to its usual slice in the next round.
+- The coordinator keeps each worker's usual `shard_index` fixed. Under the default
+  `failure_policy = "drop"`, a dead worker's slice is left out of that round and its owner trains
+  it again on rejoin. Under `"reassign"`, a live worker may receive the unsubmitted slice as an
+  extra task in the same round, and the original worker returns to its usual slice next round.
 - Run-wide settings (`local_steps`, learning rate, ...) come from one experiment config on the
   coordinator, so a whole run is described in one place.
 
@@ -69,9 +70,12 @@ same count proves connectivity but does not reset the task's progress timeout.
 
 ## Coordinator side: closing a round
 
-The round closes after every slice has one committed result. If a worker stops sending
-heartbeats, another worker may claim its unfinished slice. There is no ML round deadline;
-without a live worker, the round waits for one to return. One slice can contribute only one update.
+Under `"drop"` (the default), the round closes once every slice has a committed result or
+belongs to an unavailable worker (heartbeat timeout or no step progress), and at least one update
+has arrived. `combine` weights by `num_samples`, so it divides by what was received. Under
+`"reassign"`, the round closes only after every slice has a result; a live worker may claim an
+unavailable worker's slice. Either way there is no ML round deadline, a round with no update waits
+for a worker to return, and one slice can contribute only one update.
 
 ```python
 import update_format as uf
