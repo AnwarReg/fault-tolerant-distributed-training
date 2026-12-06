@@ -13,3 +13,5 @@ ml/results/
 *.pt
 artifacts/
 infra/foundation/.local/
+live_run/
+*.safetensors

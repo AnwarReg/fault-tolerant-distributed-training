@@ -27,6 +27,10 @@ Run everything from inside `ml/`.
 | `worker_task.py` | What the real worker calls: task + model file -> update file. |
 | `test_interface.py` | Checks the stdlib combine matches the torch code. |
 | `INTERFACE.md` | The coordinator/worker contract (file format, task message, round closing). |
+| `status_log.py` | Live run: records the coordinator's admin status every second on the VM, prints round closes, drops and rejoins. Standard library only. |
+| `evaluate.py` | Live run: scores every saved model version on the CIFAR-10 test set and lines it up with the status log and update metadata. |
+| `LIVE_RUN.md` | Live run procedure: settings, failure script, commands. |
+| `ML_CONTRIBUTION.md` | Full write-up of the ML side. `ml_results.html` is the visual version. |
 
 ## Quick start
 

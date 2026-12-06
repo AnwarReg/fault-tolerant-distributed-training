@@ -30,10 +30,14 @@ The VM has no public IP. IAP and OS Login provide administrative SSH access. Ter
 | infra/foundation/ | Terraform for the private VM and HTTPS worker edge |
 | infra/DEPLOY.md | Staged deployment, worker enrollment, failure demo, and teardown |
 | PLAN.md | Project scope and roadmap |
+| node-failure-policy.md | Why a dead worker's slice is dropped for the round instead of reassigned |
+| ml/LIVE_RUN.md | The two-laptop training run: settings, failure script, step-by-step commands |
+| ml/ML_CONTRIBUTION.md | ML write-up: model choice, experiments, results, live-run tables |
+| ml/ml_results.html | Visual version of the results for the presentation (open in a browser) |
 
 ## Current scope
 
-The code supports model-file rounds, but the ML path has not yet run on two real laptops or in GCP. The existing private VM foundation has been applied; the HTTPS edge and managed worker CA still require deployment. The project targets two workers and light training. Cloud Storage holds coordinator checkpoints, model versions, and worker updates; no SQL database is required for this scope.
+The ML path has run in GCP once as a one-round smoke test: two cloud CPU workers, one local step each, both updates merged into `v1.safetensors`. The two-laptop training run with the settings chosen by the simulator sweep (H=50, DiLoCo, drop policy, 20 rounds, one worker killed and rejoined) is described in [ml/LIVE_RUN.md](ml/LIVE_RUN.md). The project targets two workers and light training. Cloud Storage holds coordinator checkpoints, model versions, and worker updates; no SQL database is required for this scope.
 
 By default (`failure_policy = "drop"`), once every slice has either submitted or belongs to an unavailable worker, the coordinator closes the round and combines the updates it received, weighted by sample count. A worker is unavailable after the heartbeat timeout, or when it keeps sending heartbeats without completing a step for the configured progress timeout. The dropped slice is not trained that round; its owner trains it again when it rejoins, starting from the latest model. A late result from the original worker is rejected. Setting `failure_policy = "reassign"` instead has a live worker train the missing slice in the same round, which keeps every slice in each update at the cost of a longer round. `node-failure-policy.md` explains the choice. The coordinator can recover after its process or VM restarts once the VM is running again. It does not automatically replace a stopped VM or provide zero-downtime coordinator failover.
 
