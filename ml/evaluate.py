@@ -156,10 +156,13 @@ def main():
                "model_bytes": path.stat().st_size, **log_rounds.get(v, {})}
         rid = row.get("round_id", v)
         if rid in times:
+            # With a log, keep only the workers the coordinator merged that round, so
+            # leftover files from an earlier experiment in the same folder can't leak in.
+            merged = set(row["slices"].values()) if "slices" in row else None
             row["workers"] = {
                 w: {**info, "step_seconds": (round(info["train_seconds"] / args.local_steps, 4)
                                              if info["train_seconds"] else None)}
-                for w, info in times[rid].items()
+                for w, info in times[rid].items() if merged is None or w in merged
             }
         rows.append(row)
         extra = ""

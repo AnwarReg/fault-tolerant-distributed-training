@@ -50,27 +50,38 @@ gcloud compute instances stop training-worker-a training-worker-b --zone=us-east
 
 ### 2. Set H=50 on the coordinator
 
-Use the same plan as the smoke test, changing only `local_steps`. Keep `worker_rounds` as it was so the worker VMs are left alone. Check the plan before applying: the coordinator VM should be updated in place, not replaced.
+Use the same inputs as the smoke test, changing only `local_steps`. Keep `worker_rounds` as it was so the worker VMs are left alone. Pass every input through `TF_VAR_*` environment variables: that's the approach that worked for Stage 4, and `-var="..."` flags failed in Anwar's PowerShell. Check the plan before applying: the coordinator VM should be updated in place, not replaced.
 
 ```powershell
+$env:TF_VAR_project_id = $projectId
+$env:TF_VAR_artifact_bucket_name = $artifactBucket
+$env:TF_VAR_enable_edge = 'true'
+$env:TF_VAR_server_certificate_name = 'training-server-ip'
+$env:TF_VAR_enable_ml_training = 'true'
+$env:TF_VAR_enable_cloud_workers = 'true'
+$env:TF_VAR_local_steps = '50'
+$env:TF_VAR_worker_rounds = '1'
 $env:TF_VAR_worker_server_certificate_pem = Get-Content .local/server.crt -Raw
-terraform plan -var="project_id=$projectId" -var="artifact_bucket_name=$artifactBucket" -var="enable_edge=true" -var="server_certificate_name=training-server-ip" -var="enable_ml_training=true" -var="enable_cloud_workers=true" -var="local_steps=50" -var="worker_rounds=1" -out=live.tfplan
+terraform plan -out=live.tfplan
 terraform apply live.tfplan
-Remove-Item Env:TF_VAR_worker_server_certificate_pem
+Get-ChildItem Env:TF_VAR_* | Remove-Item
 ```
 
 ### 3. Start a fresh experiment
 
-The coordinator saves its experiment settings and shard owners in the checkpoint the first time it runs. The old checkpoint still says H=1, and the cloud VMs still own both slices in it. Move it and the smoke-test model aside, and keep `models/v0.safetensors`.
+The coordinator saves its experiment settings and shard owners in the checkpoint the first time it runs. The old checkpoint still says H=1, and the cloud VMs still own both slices in it. Move the checkpoint, the smoke-test model and the smoke-test updates to `archive/smoke-test/`. Keep `models/v0.safetensors`, the starting model.
 
 ```powershell
 gcloud storage ls "gs://$artifactBucket/models/"
 gcloud storage mv "gs://$artifactBucket/state/coordinator.json" "gs://$artifactBucket/archive/smoke-test/coordinator.json"
 gcloud storage mv "gs://$artifactBucket/models/v1.safetensors" "gs://$artifactBucket/archive/smoke-test/v1.safetensors"
+gcloud storage cp -r "gs://$artifactBucket/updates" "gs://$artifactBucket/archive/smoke-test/"
+gcloud storage rm -r "gs://$artifactBucket/updates"
+gcloud storage ls -r "gs://$artifactBucket/"
 gcloud compute instances reset training-coordinator --zone=us-east1-b --project=$projectId
 ```
 
-If the listing shows other `v1+` files, move those too. Old files under `updates/` can stay, because the coordinator only reads update paths recorded in its checkpoint.
+Before the reset, the last listing should show only `models/v0.safetensors` plus everything under `archive/smoke-test/`. If it shows other `v1+` model files, move those too. The old `updates/` have to go because the new run writes to the same `updates/r1/` folder, and the evaluator would mix the cloud workers' round-one files with the laptops'.
 
 ### 4. Enroll both laptops
 
@@ -162,6 +173,7 @@ The first command prints accuracy for every version next to its round time, how 
 | --- | --- |
 | Worker gets `409 All training shards are assigned` | The old checkpoint is still loaded. Redo step 3 and the reset. |
 | The checkpoint shows `"local_steps": 1` | The coordinator restarted before Terraform applied H=50. Apply step 2 again, then redo step 3. |
+| `terraform plan` asks for a variable or ignores one | A `TF_VAR_*` value is missing or misspelled in this terminal. Check with `Get-ChildItem Env:TF_VAR_*`. |
 | A cloud worker VM shows up in the logger | It wasn't stopped. Stop it and start over from step 3. |
 | Round 1 is very slow on one laptop | CIFAR-10 is downloading. It's a one-time cost, but say so if it shows up in the round times. |
 | A round closes without a slice nobody killed | That laptop missed heartbeats for 20 s, probably from the network or sleep mode. Keep both laptops plugged in with sleep turned off. |
