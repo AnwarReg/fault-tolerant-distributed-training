@@ -1,0 +1,99 @@
+{
+  "completed_rounds": 40,
+  "elapsed_seconds_first_claim_to_v40": 360.4,
+  "median_seconds_between_model_saves": 5.3,
+  "dropped_slices_by_round": {
+    "9": [
+      "0"
+    ],
+    "10": [
+      "0"
+    ],
+    "13": [
+      "0"
+    ],
+    "14": [
+      "0"
+    ],
+    "17": [
+      "0"
+    ],
+    "34": [
+      "0"
+    ]
+  },
+  "rejections_by_round": {},
+  "worker_count_changes": [
+    {
+      "version": 0,
+      "from": 1,
+      "to": 2,
+      "seconds_since_first_claim": 4.0
+    },
+    {
+      "version": 8,
+      "from": 2,
+      "to": 1,
+      "seconds_since_first_claim": 64.2
+    },
+    {
+      "version": 10,
+      "from": 1,
+      "to": 2,
+      "seconds_since_first_claim": 94.7
+    },
+    {
+      "version": 12,
+      "from": 2,
+      "to": 1,
+      "seconds_since_first_claim": 124.6
+    },
+    {
+      "version": 14,
+      "from": 1,
+      "to": 2,
+      "seconds_since_first_claim": 159.8
+    },
+    {
+      "version": 16,
+      "from": 2,
+      "to": 1,
+      "seconds_since_first_claim": 194.4
+    },
+    {
+      "version": 17,
+      "from": 1,
+      "to": 2,
+      "seconds_since_first_claim": 212.7
+    },
+    {
+      "version": 33,
+      "from": 2,
+      "to": 1,
+      "seconds_since_first_claim": 316.6
+    },
+    {
+      "version": 33,
+      "from": 1,
+      "to": 0,
+      "seconds_since_first_claim": 317.6
+    },
+    {
+      "version": 34,
+      "from": 0,
+      "to": 1,
+      "seconds_since_first_claim": 331.3
+    },
+    {
+      "version": 34,
+      "from": 1,
+      "to": 2,
+      "seconds_since_first_claim": 332.3
+    }
+  ],
+  "service_lifecycle_events_during_training": [],
+  "final_round_workers": {
+    "1": "laptop-taha",
+    "0": "laptop-anwar"
+  }
+}
