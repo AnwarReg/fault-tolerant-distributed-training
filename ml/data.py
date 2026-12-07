@@ -6,15 +6,18 @@ normalized per batch. Loading needs only numpy and torch, not torchvision.
 
 import hashlib
 import pickle
+import shutil
 import tarfile
 import urllib.request
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import torch
 
 CIFAR_URL = "https://www.cs.toronto.edu/~kriz/cifar-10-python.tar.gz"
 CIFAR_MD5 = "c58f30108f718f92721af3b95e74349a"
+TRAIN_BATCHES = tuple(f"data_batch_{i}" for i in range(1, 6))
 MEAN = torch.tensor([0.4914, 0.4822, 0.4465]).view(1, 3, 1, 1)
 STD = torch.tensor([0.2470, 0.2435, 0.2616]).view(1, 3, 1, 1)
 
@@ -55,8 +58,24 @@ def download_cifar10(root="data"):
     if _md5(archive) != CIFAR_MD5:
         archive.unlink()
         raise RuntimeError("CIFAR-10 archive checksum mismatch; deleted it, try again")
-    with tarfile.open(archive) as tar:
-        tar.extractall(root, filter="data")
+    # Copy only the known batch files. The packaged Python 3.11 on the worker
+    # image does not support tarfile's extraction filter.
+    with TemporaryDirectory(dir=root) as staging, tarfile.open(archive) as tar:
+        staged_folder = Path(staging) / folder.name
+        staged_folder.mkdir()
+        for name in (*TRAIN_BATCHES, "test_batch"):
+            member = tar.getmember(f"{folder.name}/{name}")
+            if not member.isfile():
+                raise RuntimeError(f"CIFAR-10 batch is not a regular file: {name}")
+            with tar.extractfile(member) as source, (staged_folder / name).open("wb") as target:
+                shutil.copyfileobj(source, target)
+
+        # Publish the cache only after all batches are ready.
+        try:
+            staged_folder.rename(folder)
+        except OSError:
+            if not folder.is_dir():
+                raise
     return folder
 
 
@@ -74,7 +93,7 @@ def _read_batches(folder, names):
 
 def load_cifar10(root="data"):
     folder = download_cifar10(root)
-    train = _read_batches(folder, [f"data_batch_{i}" for i in range(1, 6)])
+    train = _read_batches(folder, TRAIN_BATCHES)
     test = _read_batches(folder, ["test_batch"])
     return train, test
 

@@ -109,7 +109,12 @@ class VmIdentityTests(unittest.TestCase):
             original = coordinator.state["workers"]["worker-a"]["fingerprint"]
             second = coordinator.enroll_cloud_worker("worker-a", "signed-vm-token", csr)
             self.assertNotEqual(first["certificate"], second["certificate"])
-            self.assertNotEqual(original, coordinator.state["workers"]["worker-a"]["fingerprint"])
+            current = coordinator.state["workers"]["worker-a"]["fingerprint"]
+            self.assertNotEqual(original, current)
+            # GCP forwards the fingerprint without its Base64 padding.
+            self.assertEqual(coordinator.get_task(current.rstrip("="))["worker_id"], "worker-a")
+            with self.assertRaises(InvalidRequest):
+                coordinator.get_task(original.rstrip("="))
             self.assertEqual(coordinator.state["workers"]["worker-a"]["vm_instance_id"], "instance-123")
             with self.assertRaises(InvalidRequest):
                 coordinator.enroll_cloud_worker("worker-b", "signed-vm-token", csr)
