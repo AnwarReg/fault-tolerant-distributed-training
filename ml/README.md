@@ -27,6 +27,10 @@ Run everything from inside `ml/`.
 | `worker_task.py` | What the real worker calls: task + model file -> update file. |
 | `test_interface.py` | Checks the stdlib combine matches the torch code. |
 | `INTERFACE.md` | The coordinator/worker contract (file format, task message, round closing). |
+| `status_log.py` | Live run: records the coordinator's admin status every second on the VM, prints round closes, drops and rejoins. Standard library only. |
+| `evaluate.py` | Live run: scores every saved model version on the CIFAR-10 test set and lines it up with the status log and update metadata. |
+| `LIVE_RUN.md` | Live run procedure: settings, failure script, commands. |
+| `ML_CONTRIBUTION.md` | Full write-up of the ML side. `ml_results.html` is the visual version. |
 
 ## Quick start
 
@@ -110,6 +114,9 @@ Waiting keeps accuracy flat but costs time. Skipping is nearly free at 10% slow 
 **Guardrails** (5% of updates corrupted): screening and rollback on 0.756 +- 0.004, off
 0.100 +- 0.000 (all three seeds collapse to chance). This is the clearest result: without
 screening, corrupted updates destroy the model.
+
+**Two workers** (simulator, DiLoCo H=50, seed 0, to match the two-laptop run): 1000 steps per
+worker 0.655, 2000 steps 0.720. The real two-laptop run scored 0.653 at 1000 steps.
 
 **Single-machine baseline** (`baseline.py`, 3 seeds): 2000 steps 0.694 +- 0.007, 8000 steps
 0.786 +- 0.009.

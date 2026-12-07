@@ -1,0 +1,550 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fault-tolerant distributed training: ML results</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@500;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#ffffff,#0d1117);--ink:light-dark(#131722,#e9edf5);--mute:light-dark(#646b7a,#9aa3b5);
+--rule:light-dark(#e3e6ec,#262d3a);--panel:light-dark(#f4f6f9,#161b24);
+--acc:light-dark(#1f4fd8,#7ea4ff);--acc2:light-dark(#8ea7ef,#3d5aa8);--acc3:light-dark(#c3d1f7,#2a3c6e);
+--bad:light-dark(#d9480f,#ff8a4c);--grey:light-dark(#7b8291,#8d95a6);--ok:light-dark(#2b8a3e,#69db7c);--warn:light-dark(#e8a317,#ffc94d)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 "IBM Plex Sans",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Barlow Condensed","Arial Narrow",sans-serif;font-weight:800;line-height:1.04;letter-spacing:-.01em;text-wrap:balance;margin:0}
+h1{font-size:clamp(36px,5.4vw,60px)}
+h2{font-size:clamp(28px,3.4vw,38px);margin-bottom:6px}
+h3{font-size:22px;margin-bottom:6px}
+.mono,.num{font-family:"IBM Plex Mono",ui-monospace,monospace}
+.band{padding:clamp(26px,3.8vw,56px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.top{background:var(--acc);color:#fff;position:relative;overflow:hidden}
+:root[data-theme=dark] .top{background:#1a3a9e}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]) .top{background:#1a3a9e}}
+.top .eyebrow{font:600 13px/1 "IBM Plex Mono",monospace;letter-spacing:.14em;text-transform:uppercase;opacity:.8}
+.top h1{margin-top:12px;max-width:22ch}
+.top p{max-width:66ch;font-size:17px;margin:14px 0 0;opacity:.95}
+.top svg.deco{position:absolute;right:-40px;top:-30px;width:520px;height:340px;opacity:.16;pointer-events:none}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(13.5em,1fr));gap:12px;margin-top:26px;position:relative}
+.kpi{background:rgba(255,255,255,.13);padding:14px 16px;border-left:3px solid rgba(255,255,255,.6)}
+.kpi b{display:block;font:800 clamp(30px,3.4vw,40px)/1.02 "Barlow Condensed",sans-serif}
+.kpi span{font-size:14px;opacity:.92}
+.nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 92%,transparent);backdrop-filter:blur(8px);border-bottom:1px solid var(--rule);padding-top:11px;padding-bottom:11px}
+@media(max-width:700px){.nav{position:static}}
+.nav .wrap{display:flex;gap:6px 14px;flex-wrap:wrap;align-items:center;font-size:14px}
+.nav a{color:var(--ink);text-decoration:none;border-bottom:2px solid var(--acc)}
+.nav button{margin-left:auto;font:500 13px "IBM Plex Sans",sans-serif;background:var(--panel);color:var(--ink);border:1px solid var(--rule);padding:4px 10px;cursor:pointer}
+section{border-bottom:1px solid var(--rule)}
+.lede{max-width:78ch;color:var(--mute);margin:0 0 20px}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,460px),1fr));gap:30px;align-items:start}
+table{border-collapse:collapse;width:100%;font-size:14px;font-variant-numeric:tabular-nums}
+th,td{padding:7px 8px;border-bottom:1px solid var(--rule);text-align:right;white-space:nowrap}
+th{font-weight:600;color:var(--mute);border-bottom:1.5px solid var(--ink);vertical-align:bottom;white-space:normal}
+@media(max-width:560px){th,td{padding:6px 5px;font-size:13px}td{white-space:normal}}
+th:first-child,td:first-child{text-align:left}
+td.w{white-space:normal;text-align:left}
+tr.hl td{background:var(--panel)}
+td.best{font-weight:600;color:var(--acc)}
+td.badc{color:var(--bad);font-weight:600}
+.fig{position:relative;min-height:360px;background:var(--panel)}
+.fig.tall{min-height:440px}.fig.short{min-height:290px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+svg text{font:13px "IBM Plex Sans",sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px;stroke-linejoin:round}
+svg text.m{fill:var(--mute)}
+.cap{font-size:14px;color:var(--mute);margin:8px 0 0}
+.key{display:flex;gap:16px;flex-wrap:wrap;font-size:14px;margin:0 0 8px}
+.key i{display:inline-block;width:14px;height:4px;margin-right:6px;vertical-align:3px}
+.key i.dot{width:11px;height:11px;border-radius:50%;vertical-align:-1px}
+.take{margin:18px 0 0;padding:13px 16px;background:var(--panel);border-left:3px solid var(--acc)}
+.take b{color:var(--acc)}
+.take.badb{border-left-color:var(--bad)}.take.badb b{color:var(--bad)}
+.tag{display:inline-block;font:600 12px "IBM Plex Mono",monospace;letter-spacing:.04em;background:var(--ink);color:var(--bg);padding:3px 8px;margin-left:10px;vertical-align:middle;text-transform:uppercase}
+.tag.pend{background:var(--warn);color:#1b1400}
+.sm{font-size:14px;color:var(--mute)}
+/* round flow */
+.flow{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:0;margin:6px 0 0;counter-reset:st}
+@media(max-width:920px){.flow{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}}
+.step{position:relative;padding:16px 18px 16px 16px;background:var(--panel);border-top:3px solid var(--acc);margin-right:14px}
+.step:last-child{margin-right:0}
+.step:not(:last-child)::after{content:"";position:absolute;right:-13px;top:50%;width:0;height:0;border:7px solid transparent;border-left:9px solid var(--acc);transform:translateY(-50%)}
+@media(max-width:920px){.step{margin-right:0}.step::after{display:none}}
+.step::before{counter-increment:st;content:counter(st);font:600 12px "IBM Plex Mono",monospace;color:var(--acc);display:block;margin-bottom:4px}
+.step b{display:block;font-size:15px;margin-bottom:4px}
+.step span{font-size:13.5px;color:var(--mute);line-height:1.45;display:block}
+.step.screen{border-top-color:var(--bad)}.step.screen::before{color:var(--bad)}
+.step.screen:not(:last-child)::after{border-left-color:var(--bad)}
+/* model strip */
+.arch{display:flex;align-items:flex-end;gap:6px;margin:6px 0 4px;flex-wrap:wrap}
+.layer{display:flex;flex-direction:column;align-items:center;gap:6px;flex:1 1 0}
+.layer .blk{width:100%;background:var(--acc);opacity:.9}
+.layer .blk.fc{background:var(--acc2)}
+.layer .blk.inp{background:var(--grey);opacity:.6}
+.layer small{font:500 12px "IBM Plex Mono",monospace;color:var(--mute);text-align:center;line-height:1.3;height:2.6em}
+.facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:16px}
+.fact{background:var(--panel);padding:14px 16px}
+.fact b{display:block;font:800 26px/1.05 "Barlow Condensed",sans-serif;color:var(--acc)}
+.fact span{font-size:14px;color:var(--mute)}
+.reasons{margin:0;padding:0;list-style:none}
+.reasons li{padding:12px 0;border-bottom:1px solid var(--rule)}
+.reasons li:first-child{padding-top:0}
+.reasons li b{display:block;margin-bottom:2px}
+.reasons li span{color:var(--mute);font-size:15px}
+.qs{display:grid;grid-template-columns:repeat(auto-fit,minmax(15em,1fr));gap:12px}
+.q{background:var(--panel);padding:14px 16px;border-top:3px solid var(--acc3)}
+.q b{display:block;font-size:15px}
+.q code{font:500 13px "IBM Plex Mono",monospace;color:var(--acc)}
+.q span{display:block;font-size:14px;color:var(--mute);margin-top:4px}
+.q .ans{margin-top:8px;font:600 14px "IBM Plex Mono",monospace;color:var(--ink)}
+/* demo */
+.demo-ctl{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin:0 0 12px}
+.demo-ctl button{font:600 14px "IBM Plex Sans",sans-serif;background:var(--acc);color:#fff;border:0;padding:8px 16px;cursor:pointer}
+.demo-ctl button.sec{background:var(--panel);color:var(--ink);border:1px solid var(--rule)}
+.demo-ctl input{accent-color:var(--acc);flex:1;min-width:160px;max-width:340px}
+.log{font:500 14px "IBM Plex Mono",monospace;background:var(--panel);padding:12px 14px;min-height:96px;line-height:1.6}
+.log .r{color:var(--mute)}
+.log .x{color:var(--bad)}
+.log .o{color:var(--ok)}
+.log .s{color:var(--warn)}
+.big{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.big div{background:var(--panel);padding:12px 14px}
+.big b{display:block;font:800 30px/1.05 "Barlow Condensed",sans-serif;color:var(--acc)}
+.big span{font-size:13px;color:var(--mute)}
+/* live */
+.facts.four{grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 30px}
+@media(max-width:920px){.facts.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.facts.four .fact b{font-size:32px}
+.sub3{margin:34px 0 6px}
+.sub3:first-of-type{margin-top:0}
+td.pass{color:var(--ok);font-weight:600}td.untested{color:var(--warn);font-weight:600}
+.tbars{display:grid;gap:14px;margin:6px 0 0}
+.tbar b{display:block;font-size:15px;margin-bottom:5px}
+.tbar .row{display:flex;height:30px;background:var(--panel)}
+.tbar .row i{display:block;height:100%}
+.tbar .row i.tr{background:var(--acc)}.tbar .row i.sy{background:var(--acc3)}
+.tbar small{display:block;font:500 13px "IBM Plex Mono",monospace;color:var(--mute);margin-top:4px}
+.notes{margin:14px 0 0;padding-left:20px;font-size:14px;color:var(--mute)}
+.notes li{margin:5px 0}
+.disc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px}
+@media(max-width:920px){.disc{grid-template-columns:minmax(0,1fr)}}
+.disc ol,.disc ul{margin:8px 0 0;padding-left:22px}
+.disc li{margin:9px 0}
+/* primer */
+.primer{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:920px){.primer{grid-template-columns:minmax(0,1fr)}}
+.pcard{background:var(--panel);padding:18px 20px;border-top:3px solid var(--acc);display:flex;flex-direction:column}
+.pcard .pn{font:800 34px/1 "Barlow Condensed",sans-serif;color:var(--acc)}
+.pcard h3{margin:6px 0 8px}
+.pcard p{margin:0 0 10px;font-size:15px}
+.pcard .pfoot{margin-top:auto;padding-top:10px;border-top:1px solid var(--rule);color:var(--mute);font-size:14px;margin-bottom:0}
+.gloss{display:grid;grid-template-columns:repeat(auto-fit,minmax(17em,1fr));gap:10px 22px;margin:0}
+.gloss div{padding:10px 0;border-top:1px solid var(--rule)}
+.gloss dt{font-weight:600;font-size:15px}
+.gloss dd{margin:3px 0 0;font-size:14px;color:var(--mute)}
+footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
+</style>
+</head>
+<body>
+
+<header class="band top"><div class="wrap">
+<svg class="deco" viewBox="0 0 520 340" aria-hidden="true"><g fill="none" stroke="#fff" stroke-width="2"><circle cx="260" cy="170" r="34"/><circle cx="90" cy="70" r="20"/><circle cx="440" cy="70" r="20"/><circle cx="90" cy="280" r="20"/><circle cx="440" cy="280" r="20"/><path d="M228 158L108 78M292 158L422 78M228 184L108 270M292 184L422 270" stroke-dasharray="6 6"/></g></svg>
+<div class="eyebrow">CS453 final project · ML side · Taha Sabir</div>
+<h1>Four machines, one model, and what happens when things break</h1>
+<p>Four workers each train a small image model on their own share of the photos and send their progress to a coordinator, which combines it into one shared model. I tested the design in a simulator first, then ran it on the real system. Every simulated setting was run 3 times.</p>
+<div class="kpis">
+<div class="kpi"><b>76.0%</b><span>of test photos labeled correctly. Random guessing gets 10%</span></div>
+<div class="kpi"><b>40 vs 2,000</b><span>check-ins per run. Checking in rarely was 15× faster and slightly more accurate</span></div>
+<div class="kpi"><b>−2 points</b><span>of accuracy for each extra 10% chance that a worker crashes. Gradual, no cliff</span></div>
+<div class="kpi"><b>35 / 35</b><span>broken updates caught. Without the check, one bad update ruined every run</span></div>
+</div>
+</div></header>
+
+<nav class="band nav"><div class="wrap">
+<a href="#primer">Start here</a><a href="#round">0 Round</a><a href="#model">1 Model</a><a href="#sync">2 How often</a><a href="#fail">3 Crashes</a><a href="#slow">4 Slow workers</a><a href="#guard">5 Bad updates</a><a href="#base">6 vs 1 machine</a><a href="#demo">7 Demo</a><a href="#live">8 Live</a><a href="#disc">9 Discussion</a>
+<button id="theme" type="button">Light / dark</button>
+</div></nav>
+
+<section class="band" id="primer"><div class="wrap">
+<h2>Start here</h2>
+<p class="lede">No machine learning background needed.</p>
+<div class="primer">
+<div class="pcard"><span class="pn">1</span><h3>The task</h3><p><b>CIFAR-10</b>: 60,000 tiny photos in 10 categories (airplane, cat, truck and so on). The model learns from 50,000 of them and is graded on the other 10,000.</p><p class="pfoot"><b>Accuracy</b> = percent of those 10,000 it gets right. Random guessing gets 10%.</p></div>
+<div class="pcard"><span class="pn">2</span><h3>Training</h3><p>The model is about 360,000 numbers (<b>weights</b>). Each <b>training step</b> shows it 64 photos and nudges every weight so its guesses get a little less wrong.</p><p class="pfoot">After thousands of steps, accuracy has climbed.</p></div>
+<div class="pcard"><span class="pn">3</span><h3>Splitting it up</h3><p>Each of 4 workers trains its own copy on its own quarter of the photos, then sends how its weights changed (its <b>update</b>). The coordinator combines the updates into a new shared model.</p><p class="pfoot">Our question: how do we keep crashes, slow machines and broken updates from ruining it?</p></div>
+</div>
+<h3 style="margin:30px 0 12px">Words used on this page</h3>
+<dl class="gloss">
+<div><dt>Round, or sync</dt><dd>Workers train alone, send updates, and the coordinator combines them. That check-in is a sync.</dd></div>
+<div><dt>H</dt><dd>Training steps a worker takes between syncs. H = 1 means syncing after every step.</dd></div>
+<div><dt>FedAvg / DiLoCo</dt><dd>Two ways to combine updates. FedAvg averages them. DiLoCo also adds momentum: it keeps moving the way recent rounds moved, so one weak round doesn't stall progress.</dd></div>
+<div><dt>Seed, and ±</dt><dd>Each setting was run with 3 random seeds. ± is the standard deviation, so you can tell a real difference from luck.</dd></div>
+<div><dt>Simulated time</dt><dd>The simulator charges 0.05 s per step and 1 s per sync. These are guesses; §8 has the real numbers.</dd></div>
+<div><dt>NaN</dt><dd>"Not a number", the result of a math error like 0 ÷ 0. Anything combined with a NaN becomes NaN.</dd></div>
+</dl>
+</div></section>
+
+<section class="band" id="round"><div class="wrap">
+<h2>0. What happens in one round</h2>
+<p class="lede">The simulator and Anwar's real coordinator follow the same six steps.</p>
+<div class="flow">
+<div class="step"><b>Publish</b><span>The coordinator posts the current shared model, version v</span></div>
+<div class="step"><b>Train alone</b><span>Each worker takes H steps on its own photos</span></div>
+<div class="step"><b>Send</b><span>Each worker uploads its update and how many photos it used</span></div>
+<div class="step screen"><b>Check</b><span>Reject updates that are stale, contain NaN, or are over 10× the typical size</span></div>
+<div class="step"><b>Combine</b><span>Average the updates, weighted by photos, then take the DiLoCo step: version v+1</span></div>
+<div class="step"><b>Save</b><span>Write the new model to disk, then start the next round</span></div>
+</div>
+</div></section>
+
+<section class="band" id="model"><div class="wrap">
+<h2>1. The model: small on purpose</h2>
+<p class="lede">A small <b>convolutional neural network</b> (<span class="mono">SmallCNN</span> in <span class="mono">ml/model.py</span>): three layers of pattern detectors (edges, then shapes, then object parts), then two layers that make the guess. Bar height is the number of detectors in each layer.</p>
+<div class="pair even">
+<div>
+<div class="arch" id="arch"></div>
+<div class="facts">
+<div class="fact"><b>~360K</b><span>weights, the numbers the model learns</span></div>
+<div class="fact"><b>1.4 MB</b><span>per update, sent each way every round</span></div>
+</div>
+</div>
+<ul class="reasons">
+<li><b>No BatchNorm, so combining is plain arithmetic.</b><span>BatchNorm layers keep statistics about the photos each worker saw, and averaging those across workers is meaningless. Without them, the coordinator can average every number in plain Python.</span></li>
+<li><b>Cheap to send and to train.</b><span>1.4 MB per update, and it trains without a graphics card, which our cloud servers and Anwar's laptop need.</span></li>
+<li><b>DiLoCo to combine.</b><span>It was built for machines that sync rarely. We used the paper's settings (step size 0.7, momentum 0.9) and compared it against FedAvg.</span></li>
+</ul>
+</div>
+</div></section>
+
+<section class="band" id="sync"><div class="wrap">
+<h2>2. How often to sync: every 50 steps wins</h2>
+<p class="lede">Every row does the same training: 4 workers, 2,000 steps each, 3 seeds. Only how often they sync changes, from 2,000 times (H = 1) down to 4 (H = 500).</p>
+<div class="pair">
+<div>
+<div><table>
+<thead><tr><th>Steps between syncs (H)</th><th>Syncs</th><th>FedAvg</th><th>DiLoCo</th><th>Simulated time</th></tr></thead>
+<tbody id="syncT"></tbody></table></div>
+<p class="cap">Accuracy as average ± standard deviation (0.760 means 76.0%).</p>
+<div class="key" style="margin-top:22px"><span><i style="background:var(--acc)"></i>DiLoCo</span><span><i style="background:var(--grey)"></i>FedAvg</span><span><i class="dot" style="background:var(--acc);opacity:.35"></i>one seed</span></div>
+<div class="fig short"><svg id="syncA"></svg></div>
+<p class="cap">Final accuracy for each H. Log-scale axis.</p>
+</div>
+<div>
+<div class="key"><span><i style="background:var(--acc)"></i>DiLoCo H=50</span><span><i style="background:var(--acc2)"></i>DiLoCo, other H</span><span><i style="background:var(--grey)"></i>FedAvg H=1 (sync every step)</span><span><i style="background:var(--bad)"></i>DiLoCo H=1</span></div>
+<div class="fig tall"><svg id="syncC"></svg></div>
+<p class="cap">Accuracy over simulated time (log scale). Each line ends when its 2,000 steps are done.</p>
+</div>
+</div>
+<p class="take"><b>In plain terms.</b> Syncing every 50 steps reached 76.0% in 140 simulated seconds. Syncing every step reached 73.5% and took 2,100 seconds, 15× longer, because it waits on the network 2,000 times. Every 10 steps was 0.7 points better but syncs 5× as often, and with 3 seeds that gap could be luck, so we picked 50. DiLoCo's momentum became unstable when applied after every step.</p>
+</div></section>
+
+<section class="band" id="fail"><div class="wrap">
+<h2>3. Crashed workers: about 2 points lost per 10% crash chance</h2>
+<p class="lede">Each round, every worker has some chance of crashing and staying down for 3 rounds. The coordinator combines whatever arrived, and the crashed worker later rejoins with the latest model.</p>
+<div class="pair">
+<div><table>
+<thead><tr><th>Crash chance per round</th><th>Accuracy</th><th>Updates combined per round</th><th>Rejoins</th></tr></thead>
+<tbody id="failT"></tbody></table>
+<p class="cap">Updates combined: average out of 4. Rejoins: total over the 3 seeds.</p></div>
+<div><div class="key"><span><i style="background:var(--acc)"></i>average</span><span><i class="dot" style="background:var(--acc);opacity:.35"></i>one seed</span><span><i style="background:var(--bad)"></i>one machine alone, same time</span></div>
+<div class="fig"><svg id="failC"></svg></div></div>
+</div>
+<p class="take"><b>In plain terms.</b> Accuracy falls steadily, with no sudden collapse. Even at a 30% crash chance, when a typical round hears from only 2 of the 4 workers, the result (69.7%) still beats one machine training alone for the same time (69.4%). So the coordinator just skips a dead worker (<span class="mono">failure_policy = "drop"</span>).</p>
+</div></section>
+
+<section class="band" id="slow"><div class="wrap">
+<h2>4. Slow workers: wait for them, or leave them behind</h2>
+<p class="lede">A straggler runs 4× slower than normal. <b>Wait</b> holds the round until it finishes. <b>Skip</b> closes the round at 1.5× the normal time and combines without it.</p>
+<div class="pair">
+<div><table>
+<thead><tr><th>Policy</th><th>Chance a worker is slow</th><th>Accuracy</th><th>Simulated time</th><th>Updates skipped (of 160)</th></tr></thead>
+<tbody id="slowT"></tbody></table></div>
+<div><div class="key"><span><i class="dot" style="background:var(--acc)"></i>wait</span><span><i class="dot" style="background:var(--bad)"></i>skip</span><span><i class="dot" style="background:var(--grey)"></i>no stragglers</span></div>
+<div class="fig"><svg id="slowC"></svg></div>
+<p class="cap">Arrows start from the run with no stragglers. Bars show ± 1 standard deviation.</p></div>
+</div>
+<p class="take"><b>In plain terms.</b> Waiting keeps full accuracy but takes 73% longer when 10% of workers are slow, and 148% longer at 30%. Skipping keeps the time nearly flat but loses 0.6 and 2.5 points. In the real system this is the coordinator's timeout, and the right value depends on how fast the real machines are.</p>
+</div></section>
+
+<section class="band" id="guard"><div class="wrap">
+<h2>5. Broken updates: one is enough to ruin a run</h2>
+<p class="lede">A worker can be up and on time but still send garbage. We broke 5% of updates, either with a NaN or by multiplying every value by 1,000, and ran with the check on and off. The check rejects any update with a NaN or over 10× the typical size.</p>
+<div class="pair">
+<div>
+<div><table>
+<thead><tr><th>Checks</th><th>Accuracy</th><th>Broken updates</th><th>Rejected</th></tr></thead>
+<tbody id="guardT"></tbody></table></div>
+<p class="cap">Broken updates per seed: 8, 16 and 11.</p>
+</div>
+<div><div class="key"><span><i style="background:var(--acc)"></i>checks on</span><span><i style="background:var(--bad)"></i>checks off</span><span><b style="color:var(--bad);font-size:15px;margin-right:5px">✕</b>first broken update gets in</span></div>
+<div class="fig tall"><svg id="guardC"></svg></div>
+<p class="cap">Accuracy after each round, one line per seed.</p></div>
+</div>
+<p class="take"><b>In plain terms.</b> Without the check, each run collapsed the moment its first broken update got into the average (rounds 2, 5 and 8) and never recovered: averaging with a NaN gives NaN, so one bad value spreads to every weight. With the check on, accuracy (75.6%) matched a run with no broken updates at all (75.9%).</p>
+</div></section>
+
+<section class="band" id="base"><div class="wrap">
+<h2>6. Is it worth it? Compared with one machine</h2>
+<p class="lede">One machine training 2,000 steps takes the <b>same time</b> as our workers. One machine training 8,000 steps does the <b>same total work</b> as all four, but takes 4× as long.</p>
+<div style="max-width:820px"><div class="fig short"><svg id="baseC"></svg></div>
+<p class="cap">Dot = average of 3 seeds, bar = ± 1 standard deviation. The axis starts at 65%.</p></div>
+<p class="take"><b>In plain terms.</b> Given the same time, four workers beat one machine by 6.5 points. Given the same total work, one machine comes out 2.6 points ahead, but it needs four times as long to get there.</p>
+</div></section>
+
+<section class="band" id="demo"><div class="wrap">
+<h2>7. Everything going wrong at once</h2>
+<p class="lede">A short simulated run, 4 workers and 10 rounds. Each round, every worker has a 10% chance of crashing, of being slow (and skipped), and of sending a broken update. Press play.</p>
+<div class="demo-ctl"><button id="play" type="button">▶ Play</button><button id="reset" class="sec" type="button">Reset</button><input id="scrub" type="range" min="0" max="10" value="10" aria-label="Round"><span class="sm mono" id="rlab"></span></div>
+<div class="pair even">
+<div><div class="fig"><svg id="demoC"></svg></div>
+<div class="key" style="margin-top:10px"><span><i class="dot" style="background:var(--acc)"></i>update combined</span><span><i class="dot" style="background:var(--bad)"></i>broken, rejected</span><span><i class="dot" style="background:var(--warn)"></i>slow, skipped</span><span><i class="dot" style="background:var(--grey);opacity:.4"></i>crashed</span></div></div>
+<div><div class="log" id="log"></div>
+<div class="big" style="margin-top:14px"><div><b id="dAcc">—</b><span>accuracy after this round</span></div><div><b id="dRej">—</b><span>updates rejected so far</span></div><div><b id="dMerged">—</b><span>updates combined so far</span></div></div>
+</div>
+</div>
+<p class="take"><b>In plain terms.</b> Accuracy went up in every round but one, despite four rejected updates, a skipped straggler and a crashed worker. It ended at about 60%, low only because the run is a quarter the length of the main experiments. The one dip, round 8, combined just two updates.</p>
+</div></section>
+
+<section class="band" id="live"><div class="wrap">
+<h2>8. The real system <span class="tag">measured</span></h2>
+<p class="lede">The coordinator ran on a private Google Cloud server, and our two laptops connected to it as workers over mutual TLS, each with half the photos. Same settings: sync every 50 steps, DiLoCo. Taha's laptop trains on a GPU, Anwar's on a CPU.</p>
+
+<div class="facts four">
+<div class="fact"><b>72.5%</b><span>after 40 rounds, 2,000 steps per laptop, with nothing going wrong</span></div>
+<div class="fact"><b>65.3% vs 65.5%</b><span>real system vs simulator after 20 rounds, same settings</span></div>
+<div class="fact"><b>−0.5 points</b><span>with workers stopped and disconnected on purpose (71.9% vs 72.4% at round 39)</span></div>
+<div class="fact"><b>4.7 s</b><span>per round on average, of which about 1 s is training</span></div>
+</div>
+
+<h3 class="sub3">Does the real system learn like the simulator?</h3>
+<div class="pair">
+<div><table>
+<thead><tr><th>Setup</th><th>1,000 steps<br>(20 rounds)</th><th>2,000 steps<br>(40 rounds)</th></tr></thead>
+<tbody>
+<tr class="hl"><td class="w">Real system, two laptops</td><td class="best">65.3%</td><td class="best">72.5%</td></tr>
+<tr><td class="w">Simulator, 2 workers</td><td>65.5%</td><td>72.0%</td></tr>
+<tr><td class="w">Simulator, 4 workers (§2)</td><td>70.3%</td><td>76.0%</td></tr>
+<tr><td class="w">One machine, no splitting (§6)</td><td>62.7%</td><td>69.4%</td></tr>
+</tbody></table>
+<p class="cap">Steps are per worker, so each column takes the same time.</p></div>
+<div><div class="key"><span><i style="background:var(--acc)"></i>real, two laptops</span><span><i style="background:var(--acc2)"></i>simulator, 2 workers</span><span><i style="background:var(--grey)"></i>simulator, 4 workers</span></div>
+<div class="fig"><svg id="realC"></svg></div>
+<p class="cap">Accuracy after each round. Dotted line: one machine after 2,000 steps.</p></div>
+</div>
+<p class="take"><b>In plain terms.</b> The real system finished within half a point of the simulator. Real networking changes how long a round takes, not what the model learns, so the simulator's accuracy results should hold on real machines.</p>
+
+<h3 class="sub3">Breaking it on purpose</h3>
+<p class="lede">A second 40-round run with failures caused by hand at planned rounds. Both runs saw the same photos in the same order.</p>
+<div class="pair">
+<div><table>
+<thead><tr><th>What we did</th><th>What the coordinator did</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td class="w">Anwar stopped his worker after round 4</td><td class="w">Closed rounds 5 and 6 with only Taha's update</td><td class="pass">handled</td></tr>
+<tr><td class="w">He restarted it after round 6</td><td class="w">Gave him back his slice; both updates combined again from round 7</td><td class="pass">handled</td></tr>
+<tr><td class="w">Wi-Fi off on Anwar's laptop around round 10</td><td class="w">Waited 18.5 s; his worker reconnected by itself and its update was combined</td><td class="pass">handled</td></tr>
+<tr><td class="w">Both of us stopped after round 20</td><td class="w">Kept the model at version 20 and saved no empty round</td><td class="pass">handled</td></tr>
+<tr><td class="w">Updates rejected</td><td class="w">0 of 75</td><td></td></tr>
+</tbody></table></div>
+<div><div class="key"><span><i style="background:var(--acc)"></i>run with failures</span><span><i style="background:var(--grey)"></i>run without failures</span><span><i class="dot" style="background:var(--acc)"></i>update combined</span><span><i class="dot" style="background:none;border:2px solid var(--bad)"></i>missing</span></div>
+<div class="fig tall"><svg id="faultC"></svg></div>
+<p class="cap">Top: accuracy after each round. Bottom: whose update made it into each round. Shaded rounds closed with one update.</p></div>
+</div>
+<p class="take"><b>In plain terms.</b> Every failure was handled without anyone touching the coordinator, and the model kept improving. At round 39 the run with failures was 0.5 points behind (71.9% vs 72.4%), about the normal wobble between runs.</p>
+
+<h3 class="sub3">Where the time goes</h3>
+<div class="pair even">
+<div class="tbars">
+<div class="tbar"><b>Taha's laptop (GPU)</b><div class="row"><i class="tr" style="width:8.3%"></i><i class="sy" style="width:91.7%"></i></div><small>0.008 s per step → 0.4 s training in a 4.7 s round</small></div>
+<div class="tbar"><b>Anwar's laptop (CPU)</b><div class="row"><i class="tr" style="width:20.8%"></i><i class="sy" style="width:79.2%"></i></div><small>0.019 s per step → 1.0 s training in a 4.7 s round</small></div>
+<div class="key" style="margin-top:2px"><span><i style="background:var(--acc)"></i>training</span><span><i style="background:var(--acc3)"></i>downloading, uploading, waiting</span></div>
+</div>
+<div>
+<p style="margin:0">The simulator guessed 0.05 s per step and 1 s per sync. Real steps were 3 to 6 times faster, and a sync took 3 to 4 s, longer than the training itself. That makes syncing rarely matter even more: our 40 rounds took about 3 minutes, while syncing after every step would take about 2.6 hours.</p>
+</div>
+</div>
+</div></section>
+
+<section class="band" id="disc"><div class="wrap">
+<h2>9. Discussion</h2>
+<div class="disc">
+<div>
+<h3>What we learned</h3>
+<ol>
+<li><b>Syncing rarely costs almost nothing.</b> 40 syncs instead of 2,000 gave slightly better accuracy in a fifteenth of the time.</li>
+<li><b>Crashed workers are cheap.</b> Combining only the updates that arrived still moves the model the right way, so we skip dead workers.</li>
+<li><b>Broken updates are expensive.</b> One unchecked bad update wrecked every run. A check of about 40 lines caught all 35.</li>
+<li><b>Slow workers are a trade-off</b> between time and accuracy, set by the coordinator's timeout.</li>
+<li><b>The simulator was right about accuracy.</b> The real two-laptop run landed within half a point of it.</li>
+</ol>
+</div>
+<div>
+<h3>Limits</h3>
+<ul>
+<li>Simulated time uses guessed costs. The speed comparisons depend on them; the accuracy results don't.</li>
+<li>Every worker got a balanced mix of all 10 categories. With lopsided data, losing a worker removes whole categories from a round, so crashes would probably hurt more.</li>
+<li>Small scale: 4 workers, one small model, one dataset.</li>
+<li>3 seeds settle the big effects, not close calls like H = 10 vs H = 50.</li>
+</ul>
+<h3 style="margin-top:20px">Next</h3>
+<p class="sm" style="margin:4px 0 0">Redo the sync experiment with the measured times, test crashes with lopsided data, and compare against PyTorch's built-in distributed training and torchft.</p>
+</div>
+</div>
+</div></section>
+
+<footer><div class="wrap">Sources: <span class="mono">ml/results/</span> (sync, failures, stragglers, guardrails, baseline, demo.json), full sweep run 3 Dec 2026 on an RTX 4060 laptop. Live runs 6 Dec 2026: <span class="mono">live_run/baseline-v40</span>, <span class="mono">live_run/faults-v39</span>, scored with <span class="mono">ml/evaluate.py</span>. Write-up: <span class="mono">ml/ML_CONTRIBUTION.md</span>.</div></footer>
+
+<script>
+/* ===== Live runs (ml/evaluate.py on live_run/baseline-v40 and live_run/faults-v39; simulator 2 workers) ===== */
+const R={"clean":[0.0686,0.2577,0.3893,0.4316,0.4566,0.4424,0.5139,0.5277,0.5551,0.5691,0.579,0.5947,0.6017,0.6044,0.63,0.6336,0.6329,0.6417,0.6373,0.6564,0.6526,0.6581,0.6652,0.6686,0.6808,0.666,0.6898,0.6819,0.6918,0.7019,0.7002,0.7102,0.712,0.7049,0.7102,0.7174,0.7129,0.7015,0.7202,0.7243,0.7252],"fault":[0.0686,0.2936,0.3765,0.4187,0.4595,0.4217,0.4525,0.52,0.5427,0.5566,0.5516,0.5783,0.592,0.5962,0.6144,0.6152,0.6227,0.63,0.6403,0.6453,0.6524,0.6326,0.6648,0.6617,0.6672,0.6738,0.6852,0.6905,0.7021,0.7016,0.7036,0.7067,0.7063,0.7101,0.709,0.7159,0.7152,0.7096,0.7094,0.7193],"sim2":[0.296,0.386,0.436,0.447,0.494,0.506,0.5315,0.547,0.579,0.561,0.58,0.597,0.594,0.61,0.633,0.6395,0.636,0.6635,0.659,0.6645,0.6725,0.686,0.676,0.681,0.686,0.686,0.6925,0.6945,0.697,0.692,0.7035,0.718,0.7095,0.719,0.7055,0.715,0.7035,0.7125,0.7175,0.7145],"grid":[[1,1,3.2],[1,1,1.5],[1,1,5.5],[1,1,1.3],[1,0,18.2],[1,0,18.3],[1,1,9.2],[1,1,null],[1,1,3.1],[1,1,1.4],[1,1,18.5],[1,1,1.2],[1,1,1.3],[1,1,3.0],[1,1,1.5],[1,1,1.7],[1,1,4.6],[1,1,3.7],[1,1,1.2],[1,1,1.6],[1,0,26.6],[1,1,3.3],[1,1,1.5],[1,1,null],[1,1,3.0],[1,1,null],[1,1,3.1],[1,1,1.4],[1,1,4.5],[1,1,1.4],[1,1,5.0],[1,1,3.3],[1,1,2.0],[1,1,3.1],[1,1,1.9],[1,1,1.5],[1,1,3.5],[1,1,null],[1,1,3.1]]};
+const D={"sync":[[1,[0.7348,0.0053],[0.3166,0.188],[0.7297,0.7345,0.7403],[0.4118,0.438,0.1],2100],[10,[0.748,0.0116],[0.7674,0.0045],[0.7348,0.7569,0.7522],[0.7623,0.7709,0.7691],300],[50,[0.7424,0.0045],[0.7595,0.0034],[0.7375,0.7463,0.7434],[0.7564,0.7589,0.7632],140],[200,[0.7391,0.0017],[0.734,0.0045],[0.7376,0.741,0.7386],[0.7297,0.7387,0.7335],110],[500,[0.7341,0.0022],[0.7183,0.0032],[0.7359,0.7317,0.7346],[0.7176,0.7156,0.7218],104]],"tc":{"d10":[[1.5,0.2068],[16.5,0.4545],[31.5,0.5332],[46.5,0.5753],[61.5,0.6292],[76.5,0.6518],[91.5,0.6623],[106.5,0.6843],[121.5,0.7025],[136.5,0.7088],[151.5,0.7277],[166.5,0.7298],[181.5,0.736],[196.5,0.7492],[211.5,0.7432],[226.5,0.7427],[241.5,0.7512],[256.5,0.752],[271.5,0.7548],[286.5,0.7567],[300.0,0.7635]],"d50":[[3.5,0.2832],[10.5,0.4377],[17.5,0.5133],[24.5,0.5548],[31.5,0.601],[38.5,0.6275],[45.5,0.6433],[52.5,0.6672],[59.5,0.6817],[66.5,0.6835],[73.5,0.7028],[80.5,0.7098],[87.5,0.719],[94.5,0.7327],[101.5,0.7327],[108.5,0.7328],[115.5,0.7472],[122.5,0.7498],[129.5,0.7605],[136.5,0.7558],[140.0,0.7617]],"d200":[[11.0,0.4265],[22.0,0.5128],[33.0,0.5832],[44.0,0.631],[55.0,0.6637],[66.0,0.6847],[77.0,0.7007],[88.0,0.715],[99.0,0.7263],[110.0,0.7315]],"d500":[[26.0,0.4975],[52.0,0.5985],[78.0,0.6842],[104.0,0.7177]],"a1":[[1.05,0.1145],[106.05,0.4322],[211.05,0.5025],[316.05,0.5442],[421.05,0.5787],[526.05,0.6043],[631.05,0.626],[736.05,0.6392],[841.05,0.6548],[946.05,0.6712],[1051.05,0.6788],[1156.05,0.69],[1261.05,0.6885],[1366.05,0.703],[1471.05,0.7053],[1576.05,0.7223],[1681.05,0.7347],[1786.05,0.73],[1891.05,0.7388],[1996.05,0.7398],[2100.0,0.7438]],"d1":[[1.05,0.1092],[106.05,0.1757],[211.05,0.1437],[316.05,0.1807],[421.05,0.2118],[526.05,0.1952],[631.05,0.2457],[736.05,0.243],[841.05,0.267],[946.05,0.2762],[1051.05,0.264],[1156.05,0.277],[1261.05,0.274],[1366.05,0.2957],[1471.05,0.2897],[1576.05,0.3078],[1681.05,0.2772],[1786.05,0.2958],[1891.05,0.3047],[1996.05,0.3068],[2100.0,0.3207]]},"fail":[[0.0,[0.7592,0.0045],[0.7593,0.7547,0.7637],4,0],[0.05,[0.7517,0.0048],[0.7552,0.7462,0.7536],3.26,27],[0.1,[0.7355,0.0183],[0.7471,0.7144,0.7451],3.0,32],[0.2,[0.7094,0.0128],[0.7049,0.7239,0.6995],2.55,44],[0.3,[0.6966,0.0035],[0.6979,0.6992,0.6926],2.09,48]],"slow":{"slow_wait_0.1":[[0.7599,0.0017],[242.5,22.9129],[0,0,0]],"slow_wait_0.3":[[0.7608,0.0052],[347.5,4.3301],[0,0,0]],"slow_skip_0.1":[[0.754,0.004],[157.0833,3.8188],[12,20,18]],"slow_skip_0.3":[[0.7357,0.0085],[174.5833,0.7217],[42,51,47]]},"guard":{"on":[[0.249,0.398,0.449,0.473,0.505,0.5345,0.57,0.579,0.5835,0.6095,0.6335,0.638,0.644,0.6525,0.662,0.6715,0.6755,0.6895,0.6825,0.7,0.7075,0.7,0.702,0.7125,0.7165,0.7235,0.728,0.722,0.7305,0.74,0.7345,0.7325,0.7515,0.754,0.7515,0.7485,0.757,0.749,0.7505,0.7605],[0.2965,0.3985,0.4415,0.4845,0.507,0.4985,0.552,0.5705,0.594,0.61,0.6145,0.6375,0.646,0.648,0.66,0.679,0.6865,0.69,0.696,0.7025,0.716,0.721,0.712,0.718,0.724,0.735,0.74,0.74,0.73,0.7455,0.742,0.743,0.7385,0.7485,0.7455,0.747,0.7485,0.7425,0.7545,0.7505],[0.3035,0.3925,0.4325,0.4695,0.5265,0.5215,0.5565,0.5675,0.601,0.6165,0.615,0.6335,0.6435,0.651,0.6655,0.6685,0.6795,0.6835,0.6915,0.6965,0.6945,0.6995,0.7165,0.719,0.726,0.7195,0.721,0.7265,0.73,0.7365,0.7325,0.736,0.747,0.752,0.7465,0.75,0.752,0.7475,0.7615,0.765]],"off":[[0.2365,0.403,0.4525,0.477,0.5075,0.5295,0.571,0.581,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098],[0.2935,0.403,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098],[0.2975,0.4025,0.429,0.4715,0.53,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098]],"onacc":[0.7563,0.0036],"offacc":[0.1,0.0],"corrupt":[8,16,11],"collapse":[8,2,5]},"base":{"b2":[0.6942,0.0065],"b8":[0.7857,0.0091],"b8c":[[500,0.5481],[1000,0.6274],[1500,0.6578],[2000,0.6953],[2500,0.7095],[3000,0.7251],[3500,0.7402],[4000,0.7557],[4500,0.7592],[5000,0.7631],[5500,0.7658],[6000,0.7699],[6500,0.7809],[7000,0.781],[7500,0.7821],[8000,0.7857]],"d50c":[[50,0.2803],[100,0.3957],[150,0.4413],[200,0.4807],[250,0.5197],[300,0.5277],[350,0.5637],[400,0.5763],[450,0.601],[500,0.6202],[550,0.6275],[600,0.6332],[650,0.647],[700,0.6552],[750,0.671],[800,0.675],[850,0.6793],[900,0.684],[950,0.6902],[1000,0.7025],[1050,0.7065],[1100,0.7098],[1150,0.7153],[1200,0.7202],[1250,0.7215],[1300,0.7267],[1350,0.7333],[1400,0.7353],[1450,0.7333],[1500,0.7367],[1550,0.7365],[1600,0.746],[1650,0.7418],[1700,0.7485],[1750,0.7468],[1800,0.7502],[1850,0.7552],[1900,0.7568],[1950,0.7615],[2000,0.7608]]},"demo":[{"r":0,"acc":0.2845,"p":3,"rej":{"3":"non-finite"},"st":["ok","ok","ok","corrupt"],"t":3.5},{"r":1,"acc":0.4045,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":7.0},{"r":2,"acc":0.444,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":10.5},{"r":3,"acc":0.466,"p":2,"rej":{"0":"non-finite","3":"norm 2.36e+03 > 10.0x median 2.55"},"st":["corrupt","ok","ok","corrupt"],"t":14.0},{"r":4,"acc":0.5115,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":17.5},{"r":5,"acc":0.5255,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":26.0},{"r":6,"acc":0.553,"p":3,"rej":{},"st":["ok","slow","ok","ok"],"t":30.75},{"r":7,"acc":0.579,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":34.25},{"r":8,"acc":0.565,"p":2,"rej":{"0":"norm 2.22e+03 > 10.0x median 2.27"},"st":["corrupt","ok","ok","down"],"t":37.75},{"r":9,"acc":0.6005,"p":3,"rej":{},"st":["ok","ok","ok","down"],"t":41.25}]};
+{
+const $=id=>document.getElementById(id);
+const pc=v=>(v*100).toFixed(1)+'%';
+const pm=a=>`${a[0].toFixed(3)} ± ${a[1].toFixed(3)}`;
+const probe=document.createElement('i');probe.style.display='none';document.body.appendChild(probe);
+const css=n=>{probe.style.color=`var(${n})`;return getComputedStyle(probe).color};
+const T=(x,y,s,a='start',cls='',extra='')=>`<text x="${x}" y="${y}" text-anchor="${a}" ${cls?`class="${cls}"`:''} ${extra}>${s}</text>`;
+const L=(x1,y1,x2,y2,c,w=1,extra='')=>`<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${c}" stroke-width="${w}" ${extra}/>`;
+const C=(x,y,r,c,extra='')=>`<circle cx="${x}" cy="${y}" r="${r}" fill="${c}" ${extra}/>`;
+const P=(pts,c,w=2.5,extra='')=>`<polyline fill="none" stroke="${c}" stroke-width="${w}" stroke-linejoin="round" stroke-linecap="round" points="${pts.map(p=>p.join(',')).join(' ')}" ${extra}/>`;
+function yGrid(o,ticks,Y,l,r,fmt){ticks.forEach(v=>{o.s+=L(l,Y(v),r,Y(v),css('--rule'))+T(l-8,Y(v)+4,fmt(v),'end','m')})}
+
+/* architecture strip */
+const arch=[["3×32×32","input",3,'inp'],["conv 32","16×16",32],["conv 64","8×8",64],["conv 128","4×4",128],["dense 128","",128,'fc'],["out 10","",10,'fc']];
+$('arch').innerHTML=arch.map(a=>`<div class="layer"><div class="blk ${a[3]||''}" style="height:${16+a[2]*0.9}px"></div><small>${a[0]}${a[1]?'<br>'+a[1]:''}</small></div>`).join('');
+
+/* tables */
+$('syncT').innerHTML=D.sync.map(r=>{const best=r[0]==50;return `<tr${best?' class="hl"':''}><td>${r[0]}</td><td>${(2000/r[0]).toLocaleString()}</td><td>${pm(r[1])}</td><td class="${r[0]==10||r[0]==50?'best':''}${r[0]==1?' badc':''}">${pm(r[2])}</td><td>${r[5].toLocaleString()} s</td></tr>`}).join('');
+$('failT').innerHTML=D.fail.map(r=>`<tr${r[0]==0?' class="hl"':''}><td>${Math.round(r[0]*100)}%</td><td>${pm(r[1])}</td><td>${r[3].toFixed(2)}</td><td>${r[4]}</td></tr>`).join('');
+const sl=[["Wait","10%",'slow_wait_0.1'],["Wait","30%",'slow_wait_0.3'],["Skip","10%",'slow_skip_0.1'],["Skip","30%",'slow_skip_0.3']];
+$('slowT').innerHTML=`<tr class="hl"><td>none</td><td>0%</td><td>0.760 ± 0.003</td><td>140 s</td><td>0</td></tr>`+sl.map(([p,r,k])=>{const d=D.slow[k];return `<tr><td>${p}</td><td>${r}</td><td>${pm(d[0])}</td><td>${Math.round(d[1][0])} s</td><td>${p=='Skip'?Math.min(...d[2])+'–'+Math.max(...d[2]):0}</td></tr>`}).join('');
+$('guardT').innerHTML=`<tr><td>On</td><td class="best">${pm(D.guard.onacc)}</td><td>35</td><td>35</td></tr><tr><td>Off</td><td class="badc">${pm(D.guard.offacc)}</td><td>35</td><td>0</td></tr>`;
+const base=[["1 machine, 2,000 steps (same time)",D.base.b2],["4 workers, DiLoCo H=50",D.sync[2][2]],["4 workers, DiLoCo H=10",D.sync[1][2]],["1 machine, 8,000 steps (same compute)",D.base.b8]];
+
+/* charts */
+function drawSyncA(s){const W=s.clientWidth,H=s.clientHeight,A=css('--acc'),G=css('--grey'),l=54,r=18,t=16,b=40,
+ lx=Math.log10,X=h=>l+(lx(h)-0)/(lx(500))*(W-l-r),lo=.6,hi=.8,Y=v=>t+(hi-Math.max(lo,v))/(hi-lo)*(H-t-b),o={s:''};
+ yGrid(o,[.6,.65,.7,.75,.8],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ D.sync.forEach(d=>o.s+=T(X(d[0]),H-b+20,d[0],'middle','m'));o.s+=T((l+W-r)/2,H-4,'steps between syncs, H (log scale)','middle','m');
+ [[1,G],[2,A]].forEach(([k,c])=>{const rows=D.sync.filter(d=>d[k][0]>=lo);o.s+=P(rows.map(d=>[X(d[0]),Y(d[k][0])]),c,2.5);rows.forEach(d=>{d[k+2].forEach(v=>o.s+=C(X(d[0]),Y(v),4,c,'opacity=".35"'));o.s+=C(X(d[0]),Y(d[k][0]),5.5,c)})});
+ const d1=D.sync[0][2][0];o.s+=`<path d="M${X(1)} ${Y(lo)-2}l-5 -8h10z" fill="${css('--bad')}"/>`+T(X(1)+10,Y(lo)-8,`DiLoCo H=1: ${pc(d1)} (off scale)`,'start','m');
+ s.innerHTML=o.s}
+function drawSyncC(s){const W=s.clientWidth,H=s.clientHeight,A=css('--acc'),A2=css('--acc2'),G=css('--grey'),B=css('--bad'),l=54,r=narrow(W)?60:96,t=16,b=42,
+ lo=Math.log10(1),hi=Math.log10(2400),X=v=>l+(Math.log10(v)-lo)/(hi-lo)*(W-l-r),Y=v=>t+(.8-v)/(.8-.1)*(H-t-b),o={s:''};
+ yGrid(o,[.1,.2,.3,.4,.5,.6,.7,.8],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ (narrow(W)?[1,10,100,1000]:[1,3,10,30,100,300,1000]).forEach(v=>o.s+=L(X(v),t,X(v),H-b,css('--rule'))+T(X(v),H-b+20,v+' s','middle','m'));
+ o.s+=T((l+W-r)/2,H-4,'simulated time in seconds (log scale)','middle','m');
+ const series=[['d1',B,1.6,narrow(W)?'H=1':'DiLoCo H=1','.75',[9,4,'start']],['a1',G,2.5,narrow(W)?'FedAvg':'FedAvg H=1',0,[9,16,'start']],['d500',A2,2,'H=500',0,[8,30,'start']],['d200',A2,2,'H=200',0,[8,16,'start']],['d10',A2,2,'H=10',0,[9,4,'start']],['d50',A,3.5,'H=50 · 76%',0,[-10,-12,'end']]];
+ series.forEach(([k,c,w,n,op,off])=>{const pts=D.tc[k].map(p=>[X(p[0]),Y(p[1])]);o.s+=P(pts,c,w,op?`opacity="${op}"`:'');const e=pts[pts.length-1];o.s+=C(e[0],e[1],k=='d50'?6:4,c);
+  o.s+=T(e[0]+off[0],e[1]+off[1],n,off[2],'',`fill="${c}" font-weight="${k=='d50'?600:500}"`)});
+ s.innerHTML=o.s}
+const narrow=W=>W<520;
+function drawFail(s){const W=s.clientWidth,H=s.clientHeight,A=css('--acc'),B=css('--bad'),l=54,r=20,t=18,b=42,lo=.66,hi=.78,X=v=>l+v/.3*(W-l-r),Y=v=>t+(hi-v)/(hi-lo)*(H-t-b),o={s:''};
+ yGrid(o,[.66,.68,.7,.72,.74,.76,.78],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ D.fail.forEach(d=>o.s+=T(X(d[0]),H-b+20,Math.round(d[0]*100)+'%','middle','m'));o.s+=T((l+W-r)/2,H-4,'chance per worker per round of crashing','middle','m');
+ o.s+=L(l,Y(D.base.b2[0]),W-r,Y(D.base.b2[0]),B,2,'stroke-dasharray="6 5"')+T(l+8,Y(D.base.b2[0])-8,'one machine alone, same time: 69.4%','start','',`fill="${B}"`);
+ o.s+=P(D.fail.map(d=>[X(d[0]),Y(d[1][0])]),A,3);
+ D.fail.forEach(d=>{d[2].forEach(v=>o.s+=C(X(d[0]),Y(v),4.5,A,'opacity=".33"'));o.s+=C(X(d[0]),Y(d[1][0]),6,A);o.s+=T(X(d[0])+(d[0]==.3?-10:10),Y(d[1][0])-10,(d[1][0]*100).toFixed(1),d[0]==.3?'end':'start','',`font-weight="600"`)});
+ s.innerHTML=o.s}
+function drawSlow(s){const W=s.clientWidth,H=s.clientHeight,A=css('--acc'),B=css('--bad'),G=css('--grey'),l=54,r=26,t=18,b=42,xlo=120,xhi=370,lo=.72,hi=.77,X=v=>l+(v-xlo)/(xhi-xlo)*(W-l-r),Y=v=>t+(hi-v)/(hi-lo)*(H-t-b),o={s:''};
+ yGrid(o,[.72,.73,.74,.75,.76,.77],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ [150,200,250,300,350].forEach(v=>o.s+=T(X(v),H-b+20,v+' s','middle','m'));o.s+=T((l+W-r)/2,H-4,'simulated time per run','middle','m');
+ const o0=[140,D.sync[2][2][0]];
+ const pts=[['slow_wait_0.1',A,'wait, 10% slow'],['slow_wait_0.3',A,'wait, 30% slow'],['slow_skip_0.1',B,'skip, 10% slow'],['slow_skip_0.3',B,'skip, 30% slow']];
+ o.s+=`<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="${css('--mute')}"/></marker></defs>`;
+ pts.forEach(([k,c,n])=>{const d=D.slow[k],x=X(d[1][0]),y=Y(d[0][0]),dx=x-X(o0[0]),dy=y-Y(o0[1]),len=Math.hypot(dx,dy);
+  o.s+=L(X(o0[0]),Y(o0[1]),x-dx/len*10,y-dy/len*10,css('--mute'),1.3,'marker-end="url(#ah)" opacity=".7"')});
+ pts.forEach(([k,c,n])=>{const d=D.slow[k],x=X(d[1][0]),y=Y(d[0][0]);o.s+=L(x,Y(d[0][0]-d[0][1]),x,Y(d[0][0]+d[0][1]),c,2,'opacity=".5"')+C(x,y,7,c);
+  const right=x<W-150;o.s+=T(right?x+12:x-12,y+(k=='slow_wait_0.3'?-12:k=='slow_wait_0.1'?22:4),n,right?'start':'end')});
+ o.s+=C(X(o0[0]),Y(o0[1]),7,G)+T(X(o0[0])+12,Y(o0[1])-10,'no stragglers','start');
+ s.innerHTML=o.s}
+function drawGuard(s){const W=s.clientWidth,H=s.clientHeight,A=css('--acc'),B=css('--bad'),l=54,r=18,t=18,b=42,n=40,X=i=>l+i/(n-1)*(W-l-r),Y=v=>t+(.8-v)/.8*(H-t-b),o={s:''};
+ yGrid(o,[0,.2,.4,.6,.8],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ [0,10,20,30,39].forEach(i=>o.s+=T(X(i),H-b+20,i,'middle','m'));o.s+=T((l+W-r)/2,H-4,'round (each worker trains 50 steps per round)','middle','m');
+ D.guard.on.forEach(c=>o.s+=P(c.map((v,i)=>[X(i),Y(v)]),A,2.2,'opacity=".85"'));
+ const cols=D.guard.collapse,first=Math.min(...cols),g=D.guard.off[0][n-1];
+ o.s+=P([[X(first),Y(g)],[X(n-1),Y(g)]],B,2.6);
+ D.guard.off.forEach((c,k)=>{const cr=cols[k];o.s+=P(c.slice(0,cr+1).map((v,i)=>[X(i),Y(v)]),B,2.2,'opacity=".9"')});
+ cols.forEach(cr=>{const x=X(cr),y=Y(g),d=5;o.s+=L(x-d,y-d,x+d,y+d,B,2.6,'stroke-linecap="round"')+L(x+d,y-d,x-d,y+d,B,2.6,'stroke-linecap="round"')});
+ o.s+=T(X(30),Y(.79),'checks on: 75.6%','middle','',`fill="${A}" font-weight="600"`);
+ o.s+=T(X(Math.max(...cols))+12,Y(g)-10,narrow(W)?'checks off: stuck at 10%':'checks off: stuck at random guessing (10%)','start','',`fill="${B}" font-weight="600"`);
+ o.s+=T(X(first),Y(g)+22,`broken update gets in (rounds ${[...cols].sort((a,b)=>a-b).join(', ')})`,'start','',`fill="${B}"`);
+ s.innerHTML=o.s}
+function drawBase(s){const W=s.clientWidth,H=s.clientHeight,A=css('--acc'),G=css('--grey'),nr=narrow(W),l=nr?118:200,r=60,t=14,b=34,lo=.65,hi=.8,X=v=>l+(v-lo)/(hi-lo)*(W-l-r),rh=(H-t-b)/base.length,o={s:''};
+ [.65,.7,.75,.8].forEach(v=>o.s+=L(X(v),t,X(v),H-b,css('--rule'))+T(X(v),H-b+18,(v*100).toFixed(0)+'%','middle','m'));
+ const lab=nr?["1 machine, 2k","4 workers H=50","4 workers H=10","1 machine, 8k"]:["1 machine, 2,000 steps","4 workers, DiLoCo H=50","4 workers, DiLoCo H=10","1 machine, 8,000 steps"];
+ base.forEach((b,i)=>{const y=t+rh*(i+.5),c=i==1||i==2?A:G,m=b[1][0],sd=b[1][1];o.s+=T(4,y+4,lab[i]);
+  o.s+=L(X(lo),y,X(m),y,c,1,'opacity=".35" stroke-dasharray="2 4"')+L(X(m-sd),y,X(m+sd),y,c,3)+L(X(m-sd),y-7,X(m-sd),y+7,c,2)+L(X(m+sd),y-7,X(m+sd),y+7,c,2)+C(X(m),y,7,c)+T(X(m+sd)+10,y+4,pc(m),'start','',`font-weight="600"`)});
+ s.innerHTML=o.s}
+
+/* demo */
+let dr=10,timer=null;
+const stCol={ok:'--acc',corrupt:'--bad',slow:'--warn',down:'--grey'};
+function drawDemo(s){const W=s.clientWidth,H=s.clientHeight,l=78,r=18,t=16,gridH=118,gap=26,b=34,n=10,cw=(W-l-r)/n,X=i=>l+cw*(i+.5),chartB=H-b-gridH-gap,lo=.2,hi=.65,Y=v=>t+(hi-v)/(hi-lo)*(chartB-t),o={s:''};
+ yGrid(o,[.2,.3,.4,.5,.6],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ const hist=D.demo.slice(0,dr);
+ if(hist.length)o.s+=P(hist.map(h=>[X(h.r),Y(h.acc)]),css('--acc'),3);
+ hist.forEach(h=>o.s+=C(X(h.r),Y(h.acc),5,css('--acc')));
+ const gy=chartB+gap,rowH=gridH/4;
+ for(let w=0;w<4;w++)o.s+=T(l-10,gy+rowH*(w+.5)+4,'worker '+(w+1),'end','m');
+ D.demo.forEach(h=>{o.s+=T(X(h.r),H-b+20,h.r,'middle','m');h.st.forEach((st,w)=>{const show=h.r<dr,cx=X(h.r),cy=gy+rowH*(w+.5),rr=Math.min(cw,rowH)*.32;
+  const c=css(stCol[st]);o.s+=show?C(cx,cy,rr,c,st=='down'?'opacity=".35"':''):C(cx,cy,rr,'none',`stroke="${css('--rule')}" stroke-width="1.5"`);
+  if(show&&st=='corrupt')o.s+=L(cx-rr*.5,cy-rr*.5,cx+rr*.5,cy+rr*.5,'#fff',2)+L(cx+rr*.5,cy-rr*.5,cx-rr*.5,cy+rr*.5,'#fff',2)})});
+ s.innerHTML=o.s}
+function demoText(){const ev=[];let rej=0,mer=0;
+ D.demo.slice(0,dr).forEach(h=>{rej+=Object.keys(h.rej).length;mer+=h.p;});
+ const lines=D.demo.slice(Math.max(0,dr-4),dr).map(h=>{const bits=[];
+  Object.entries(h.rej).forEach(([w,why])=>bits.push(`<span class="x">worker ${+w+1} rejected: ${why.startsWith('norm')?Math.round(parseFloat(why.split(' ')[1])/parseFloat(why.split(' ').pop()))+'× normal size':'contains NaN'}</span>`));
+  h.st.forEach((st,w)=>{if(st=='slow')bits.push(`<span class="s">worker ${w+1} slow, skipped</span>`);if(st=='down')bits.push(`<span class="r">worker ${w+1} crashed</span>`)});
+  if(!bits.length)bits.push('<span class="o">no problems</span>');
+  return `<span class="r">round ${h.r}</span> · combined ${h.p} of 4 · ${bits.join(' · ')} → <b>${pc(h.acc)}</b>`});
+ $('log').innerHTML=lines.length?lines.join('<br>'):'<span class="r">press play</span>';
+ $('dAcc').textContent=dr?pc(D.demo[dr-1].acc):'—';$('dRej').textContent=dr?rej:'—';$('dMerged').textContent=dr?mer:'—';
+ $('rlab').textContent=dr?`after round ${dr-1}`:'start';$('scrub').value=dr}
+function setDemo(v){dr=v;drawDemo($('demoC'));demoText()}
+$('play').onclick=()=>{if(timer){clearInterval(timer);timer=null;$('play').textContent='▶ Play';return}
+ if(dr>=10)setDemo(0);$('play').textContent='❚❚ Pause';
+ timer=setInterval(()=>{if(dr>=10){clearInterval(timer);timer=null;$('play').textContent='▶ Play';return}setDemo(dr+1)},900)};
+$('reset').onclick=()=>{if(timer){clearInterval(timer);timer=null;$('play').textContent='▶ Play'}setDemo(0)};
+$('scrub').oninput=e=>setDemo(+e.target.value);
+
+/* live charts */
+function drawReal(s){const W=s.clientWidth,H=s.clientHeight,nr=narrow(W),l=48,r=nr?14:118,t=16,b=40,lo=.25,hi=.8,X=v=>l+v/40*(W-l-r),Y=v=>t+(hi-v)/(hi-lo)*(H-t-b),o={s:''};
+ yGrid(o,[.3,.4,.5,.6,.7,.8],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ [0,10,20,30,40].forEach(v=>o.s+=T(X(v),H-b+18,v,'middle','m'));o.s+=T((l+W-r)/2,H-4,'round (50 steps per worker each)','middle','m');
+ const G=css('--grey'),A2=css('--acc2'),A=css('--acc');
+ o.s+=L(X(0),Y(.694),X(40),Y(.694),G,1.5,'stroke-dasharray="2 5"');
+ const s4=D.base.d50c.map((p,i)=>[X(i+1),Y(p[1])]),s2=R.sim2.map((v,i)=>[X(i+1),Y(v)]),re=R.clean.slice(1).map((v,i)=>[X(i+1),Y(v)]);
+ o.s+=P(s4,G,2,'stroke-dasharray="6 4"')+P(s2,A2,2.5,'stroke-dasharray="6 4"')+P(re,A,3);
+ if(!nr){const lab=[[.7608,'4 workers, sim',G],[.7145,'2 workers, sim',A2],[.7252,'two laptops, real',A],[.694,'1 machine',G]].sort((a,b)=>b[0]-a[0]);
+  let last=-1e9;lab.forEach(([v,txt,c])=>{let y=Math.max(Y(v)+4,last+16);last=y;o.s+=T(X(40)+8,y,txt,'start','',`fill="${c}" font-weight="600"`)})}
+ s.innerHTML=o.s}
+function drawFault(s){const W=s.clientWidth,H=s.clientHeight,nr=narrow(W),l=nr?52:60,r=14,t=26,gridH=70,gap=34,b=36,n=39,X=v=>l+(v-.5)/n*(W-l-r),cw=(W-l-r)/n,chartB=H-b-gridH-gap,lo=.25,hi=.8,Y=v=>t+(hi-v)/(hi-lo)*(chartB-t),o={s:''};
+ const A=css('--acc'),G=css('--grey'),B=css('--bad');
+ R.grid.forEach((g,i)=>{if(!(g[0]&&g[1]))o.s+=`<rect x="${X(i+1)-cw/2}" y="${t}" width="${cw}" height="${H-b-t}" fill="${B}" opacity=".12"/>`});
+ yGrid(o,[.3,.4,.5,.6,.7,.8],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ o.s+=P(R.clean.slice(1,40).map((v,i)=>[X(i+1),Y(v)]),G,2)+P(R.fault.slice(1).map((v,i)=>[X(i+1),Y(v)]),A,3);
+ const ev=nr?[[5.5,'stop'],[11,'Wi-Fi'],[21,'both stop']]:[[5.5,'Anwar stops'],[11,'Wi-Fi off'],[21,'both stop']];
+ ev.forEach(([x,txt])=>o.s+=L(X(x),t-4,X(x),t+6,css('--ink'),1.5)+T(X(x),t-8,txt,'middle','',`font-weight="600"`));
+ const gy=chartB+gap,rowH=gridH/2,rr=Math.max(2.5,Math.min(cw*.36,rowH*.32));
+ ['Taha','Anwar'].forEach((w,k)=>o.s+=T(l-10,gy+rowH*(k+.5)+4,w,'end','m'));
+ R.grid.forEach((g,i)=>{[0,1].forEach(k=>{const cx=X(i+1),cy=gy+rowH*(k+.5);o.s+=g[k]?C(cx,cy,rr,A):C(cx,cy,rr-1,'none',`stroke="${B}" stroke-width="2"`)})});
+ [1,5,10,15,20,25,30,35,39].forEach(v=>o.s+=T(X(v),H-b+20,v,'middle','m'));o.s+=T((l+W-r)/2,H-2,'round','middle','m');
+ s.innerHTML=o.s}
+
+/* theme + redraw */
+const charts=[['syncA',drawSyncA],['syncC',drawSyncC],['failC',drawFail],['slowC',drawSlow],['guardC',drawGuard],['baseC',drawBase],['demoC',drawDemo],['realC',drawReal],['faultC',drawFault]];
+const redraw=()=>charts.forEach(([id,fn])=>fn($(id)));
+const ro=new ResizeObserver(es=>es.forEach(e=>{const c=charts.find(c=>c[0]==e.target.id);if(c)c[1](e.target)}));
+charts.forEach(([id])=>ro.observe($(id)));
+matchMedia('(prefers-color-scheme: dark)').addEventListener('change',redraw);
+new MutationObserver(redraw).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
+$('theme').onclick=()=>{const d=document.documentElement,cur=d.dataset.theme||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');d.dataset.theme=cur=='dark'?'light':'dark'};
+demoText();
+}
+</script>
+</body>
+</html>
