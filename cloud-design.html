@@ -99,6 +99,8 @@
       border-left: 3px solid var(--accent);
     }
     .results p + p { margin-top: 8px; }
+    .results a { color: var(--accent); text-underline-offset: .18em; }
+    .fault-result { margin-top: 22px; padding-top: 18px; border-top: 1px solid var(--line); }
     code { font: 500 .88em "IBM Plex Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
 
     /* Stack the walkthrough where four architecture cards would be too narrow. */
@@ -237,7 +239,7 @@
         </ul>
       </div>
     </section>
-    <!-- Put the infrastructure smoke test and measured laptop run side by side. -->
+    <!-- Compare accuracy at the same version and separate measured behavior from untested recovery. -->
     <section id="result" class="results" aria-labelledby="result-title">
       <h2 id="result-title">What we verified</h2>
       <div class="columns">
@@ -246,17 +248,22 @@
           <p>Two GCP CPU workers each performed one training step. Both updates arrived, and the coordinator saved <code>v1.safetensors</code>. It took about <strong>10 seconds</strong> from the first task request to the final result with both workers ready.</p>
         </article>
         <article>
-          <h3>Live two-laptop run</h3>
-          <p>Anwar and Taha each trained 50 steps per round on a separate data slice. The GCP coordinator completed <strong>20 rounds</strong> and saved <code>v20.safetensors</code>. It took about <strong>1 minute 36 seconds</strong> from the first model download request to the final save.</p>
-          <p>The final model reached <strong>65.26% accuracy</strong> on the 10,000 CIFAR-10 test images.</p>
+          <h3>Two-laptop baseline</h3>
+          <p>Anwar and Taha each trained 50 steps per round on a separate data slice. The first 20 rounds took about <strong>1 minute 36 seconds</strong> from the first model download to the save of <code>v20</code>. We resumed from that checkpoint and reached <strong>72.52% test accuracy at v40</strong>.</p>
+          <p>The baseline had one round with a missing slice after training resumed. <a href="https://github.com/AnwarReg/fault-tolerant-distributed-training/tree/results/baseline-v40/live_run/baseline-v40">Baseline run files</a></p>
         </article>
       </div>
-      <div class="evidence" aria-label="Live training evidence">
-        <span>2 laptops</span>
-        <span>50 steps per worker per round</span>
-        <span>20 completed rounds</span>
-      </div>
-      <p>These runs verified normal training. Worker stop-and-rejoin and coordinator recovery remain separate cloud tests.</p>
+      <article class="fault-result">
+        <h3>Fault test with two laptops</h3>
+        <p>When one laptop stopped, the coordinator closed rounds <strong>5 and 6</strong> using only Taha’s update. Anwar rejoined and both slices contributed again. The logger also recorded both workers offline at <code>v20</code>, followed by training resuming. A missing slice was recorded in round 21 as the workers returned.</p>
+        <div class="evidence" aria-label="Test accuracy at the same model version">
+          <span>Baseline v39 <strong>72.44%</strong></span>
+          <span>Fault run v39 <strong>71.94%</strong></span>
+          <span>Difference <strong>0.50 percentage points</strong></span>
+        </div>
+        <p class="section-note">Both models were evaluated on the same 10,000 CIFAR-10 test images. The laptop-to-slice assignments were reversed between runs, so the accuracy difference cannot be attributed to the interruptions alone. The GCP service journal showed no coordinator restart during this run, so that recovery case remains unverified in the cloud.</p>
+        <p><a href="https://github.com/AnwarReg/fault-tolerant-distributed-training/tree/results/faults-v39/live_run/faults-v39">Fault-run files and evidence</a></p>
+      </article>
     </section>
   </main>
 </body>
