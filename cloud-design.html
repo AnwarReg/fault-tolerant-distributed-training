@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Cloud design | Fault-tolerant distributed training</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --page: light-dark(#ffffff, #0d1117);
+      --card: light-dark(#f4f6f9, #161b24);
+      --ink: light-dark(#131722, #e9edf5);
+      --muted: light-dark(#646b7a, #9aa3b5);
+      --line: light-dark(#e3e6ec, #262d3a);
+      --accent: light-dark(#1f4fd8, #7ea4ff);
+      --hero: light-dark(#1f4fd8, #1a3a9e);
+      --pad: max(5vw, 16px);
+    }
+    :root[data-theme="light"] { color-scheme: light; }
+    :root[data-theme="dark"] { color-scheme: dark; }
+
+    * { box-sizing: border-box; min-width: 0; }
+    body {
+      margin: 0;
+      background: var(--page);
+      color: var(--ink);
+      font: 1rem/1.55 "IBM Plex Sans", system-ui, sans-serif;
+    }
+    .wrap, main { width: min(1240px, calc(100% - 2 * var(--pad))); margin: 0 auto; }
+    header { padding: clamp(32px, 5vw, 64px) 0; background: var(--hero); color: #fff; }
+    h1, h2, h3, p { margin: 0; }
+    h1, h2, h3 { font-family: "Barlow Condensed", "Arial Narrow", sans-serif; font-weight: 800; }
+    h1 {
+      max-width: 24ch;
+      margin: 12px 0 14px;
+      font-size: clamp(2.25rem, 5.4vw, 3.75rem);
+      line-height: 1.04;
+      letter-spacing: -.01em;
+    }
+    h2 { font-size: clamp(1.75rem, 3.4vw, 2.375rem); line-height: 1.12; margin-bottom: 10px; }
+    h3 { font-size: 1.375rem; line-height: 1.15; }
+    .author {
+      font: 600 .8125rem/1.35 "IBM Plex Mono", monospace;
+      letter-spacing: .12em;
+      text-transform: uppercase;
+    }
+    .intro { max-width: 66ch; font-size: 1.0625rem; }
+    section { padding: clamp(26px, 3.8vw, 50px) 0; border-bottom: 1px solid var(--line); scroll-margin-top: 62px; }
+
+    /* Match the companion ML report’s blue header and compact section navigation. */
+    nav { position: sticky; top: 0; z-index: 2; background: var(--page); border-bottom: 1px solid var(--line); }
+    .jump { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 11px 0; font-size: .875rem; }
+    .jump a { color: var(--ink); text-decoration: none; border-bottom: 2px solid var(--accent); }
+    .jump button { margin-left: auto; padding: 4px 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
+
+    /* The diagram follows the request path and reads in the same order on phones. */
+    .flow {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 22px;
+      margin: 0;
+      padding: 0;
+      list-style: none;
+    }
+    .flow li, .panel {
+      position: relative;
+      background: var(--card);
+      border-top: 3px solid var(--accent);
+      padding: 18px;
+    }
+    .flow p, .panel p { margin-top: 7px; color: var(--muted); }
+    .arrow {
+      position: absolute;
+      top: calc(50% - .8rem);
+      left: calc(100% + 3px);
+      color: var(--accent);
+      font-weight: 700;
+    }
+    .caption { color: var(--muted); margin-top: 12px; }
+    .columns { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+    .section-lead { color: var(--muted); max-width: 75ch; margin-bottom: 16px; }
+    .panel ul, .panel ol { margin: 8px 0 0; padding-left: 1.25rem; }
+    .panel li + li { margin-top: 7px; }
+    .stages { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+    .steps { margin: 0; padding-left: 1.25rem; }
+    .steps li + li { margin-top: 9px; }
+    .steps strong { color: var(--ink); }
+    .section-note { margin-top: 14px; color: var(--muted); }
+    .evidence { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 8px; }
+    .evidence span {
+      display: inline-block;
+      border: 1px solid var(--line);
+      padding: 4px 10px;
+      background: var(--page);
+    }
+    .results {
+      padding: 22px;
+      margin: 28px 0 48px;
+      background: var(--card);
+      border-left: 3px solid var(--accent);
+    }
+    .results p + p { margin-top: 8px; }
+    code { font: 500 .88em "IBM Plex Mono", ui-monospace, monospace; overflow-wrap: anywhere; }
+
+    /* Stack the walkthrough where four architecture cards would be too narrow. */
+    @media (max-width: 720px) {
+      nav { position: static; }
+      section { scroll-margin-top: 12px; }
+      .flow, .columns, .stages { grid-template-columns: 1fr; }
+      .arrow { top: 100%; left: 24px; transform: rotate(90deg); }
+    }
+    @media print {
+      main { width: 100%; }
+      header { padding-top: 0; background: white; color: black; }
+      nav { display: none; }
+      .panel { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p class="author">CS453 final project · Cloud infrastructure · Anwar</p>
+      <h1>Fault-tolerant distributed training</h1>
+      <p class="intro">How do you keep a training run moving when a worker drops out? We built a system where workers train on separate pieces of the data and a coordinator keeps track of the shared model. I worked on the cloud design, secure connections, deployment, and the first end-to-end cloud test. Taha built the model training and ran the simulator experiments.</p>
+    </div>
+  </header>
+  <nav aria-label="Walkthrough sections">
+    <div class="wrap jump">
+        <a href="#architecture">Architecture</a>
+        <a href="#deploy">Deployment</a>
+        <a href="#connect">Worker identity</a>
+        <a href="#round">Training and recovery</a>
+        <a href="#result">Cloud test</a>
+        <button id="theme" type="button">Light / dark</button>
+    </div>
+  </nav>
+
+  <main>
+    <!-- Show how a worker request reaches the private coordinator and where results go. -->
+    <section id="architecture" aria-labelledby="architecture-title">
+      <h2 id="architecture-title">Architecture</h2>
+      <p class="section-lead">Workers do the training. The coordinator assigns work and combines the results. Keeping those jobs separate let us run a small coordinator and use either laptops or cloud VMs as workers.</p>
+      <ol class="flow">
+        <li>
+          <h3>Workers</h3>
+          <p>Laptops or CPU VMs ask for work and train on their own slices of CIFAR-10.</p>
+          <span class="arrow" aria-hidden="true">→</span>
+        </li>
+        <li>
+          <h3>HTTPS load balancer</h3>
+          <p>Routes enrollment requests on port 8443 and verifies worker certificates on port 443.</p>
+          <span class="arrow" aria-hidden="true">→</span>
+        </li>
+        <li>
+          <h3>Private coordinator VM</h3>
+          <p>Assigns tasks, tracks worker progress, and combines updates into a new model.</p>
+          <span class="arrow" aria-hidden="true">→</span>
+        </li>
+        <li>
+          <h3>Cloud Storage</h3>
+          <p>Keeps model versions, worker updates, and the coordinator checkpoint.</p>
+        </li>
+      </ol>
+      <p class="caption">The public IP belongs to the load balancer. The coordinator VM has a private IP. Workers reach its API through the load balancer, and administrators connect through Google’s Identity-Aware Proxy (IAP) for SSH. The coordinator’s service account grants access to the artifact bucket.</p>
+    </section>
+
+    <!-- The deployment sequence explains why the certificate, load balancer, and workers came in that order. -->
+    <section id="deploy" aria-labelledby="deploy-title">
+      <h2 id="deploy-title">How I built and deployed it</h2>
+      <p class="section-lead">I started with a private VPC, the coordinator VM, and the storage buckets. I used Terraform so the infrastructure could be recreated and changed in stages.</p>
+      <div class="stages">
+        <article class="panel">
+          <h3>1. Reserve the IP and automate startup</h3>
+          <p>Terraform reserved the public IP and attached a startup script to the coordinator VM. On boot, the script writes the Python files and starts the coordinator through <code>systemd</code>. This replaced the manual copy and start process.</p>
+        </article>
+        <article class="panel">
+          <h3>2. Create the HTTPS certificate</h3>
+          <p>We used OpenSSL to make a self-signed server certificate for the reserved IP because the demo uses an IP address directly. We uploaded it to Google Cloud and gave workers the public certificate to trust.</p>
+        </article>
+        <article class="panel">
+          <h3>3. Turn on HTTPS and enrollment</h3>
+          <p>Terraform attached the certificate to the load balancer and created a private CA using Google Cloud Certificate Authority Service. Backend health checks verified the load balancer could reach the coordinator.</p>
+        </article>
+        <article class="panel">
+          <h3>4. Start the two cloud workers</h3>
+          <p>I uploaded the initial model, <code>v0</code>, and launched two private CPU VMs. Their startup scripts installed the training dependencies and started the worker service. Cloud NAT gave them outbound access for packages, CIFAR-10, and the worker API.</p>
+        </article>
+      </div>
+      <p class="section-note"><strong>Two buckets, two jobs.</strong> The Terraform state bucket tracks the cloud resources Terraform manages. The artifact bucket holds model versions, worker updates, and <code>state/coordinator.json</code>, which records the run’s progress.</p>
+    </section>
+
+    <!-- Two certificate checks establish trust in opposite directions. -->
+    <section id="connect" aria-labelledby="connect-title">
+      <h2 id="connect-title">How a worker connects</h2>
+      <div class="columns">
+        <article class="panel">
+          <h3>Enroll once through port 8443</h3>
+          <p>A laptop uses a one-time invitation. A cloud worker proves its Google VM identity. The worker creates its own private key and sends a certificate request. The coordinator checks the worker’s identity and asks the private CA to sign its certificate.</p>
+        </article>
+        <article class="panel">
+          <h3>Request tasks through port 443</h3>
+          <p>The worker uses the public server certificate to verify the load balancer. The load balancer checks the worker’s client certificate against the private CA and forwards its fingerprint so the coordinator can recognize the worker.</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Explain one round and the checks that let the system continue after a failure. -->
+    <section id="round" aria-labelledby="round-title">
+      <h2 id="round-title">Training and recovery</h2>
+      <div class="columns">
+        <article class="panel">
+          <h3>Follow one round from v0 to v1</h3>
+          <ol class="steps">
+            <li><strong>Ask for work.</strong> Each worker asks the coordinator for a task. Both receive the same model version and a different data slice.</li>
+            <li><strong>Train and upload.</strong> Each worker trains for the configured number of steps. It uploads what changed as a binary <code>safetensors</code> file over HTTPS.</li>
+            <li><strong>Combine and save.</strong> The coordinator combines the received updates, saves <code>v1</code>, then records the completed round. Workers that keep running ask for the next task automatically.</li>
+          </ol>
+        </article>
+        <article class="panel">
+          <h3>What happens if something stops</h3>
+          <ul>
+            <li><strong>Worker goes offline.</strong> Heartbeats tell the coordinator which workers are still responding. Workers also report completed steps so the coordinator can detect a stalled task.</li>
+            <li><strong>Round moves on.</strong> Once a worker is marked unavailable and another update has arrived, the coordinator can skip the missing slice. The returning worker uses its usual slice and the latest model in a later round.</li>
+            <li><strong>Coordinator restarts.</strong> The service starts again and reloads the checkpoint from Cloud Storage. Workers may have to wait while the coordinator is down.</li>
+          </ul>
+        </article>
+      </div>
+    </section>
+
+    <!-- Summarize the fixes that brought the original cloud test online. -->
+    <section aria-labelledby="debug-title">
+      <h2 id="debug-title">What I fixed during deployment</h2>
+      <div class="panel">
+        <ul>
+          <li><strong>Package installation:</strong> Pinned CPU PyTorch and gave the installer access to PyPI for its dependencies.</li>
+          <li><strong>Dataset setup:</strong> Changed the loader to unpack the six CIFAR-10 batch files on the VM’s Python version.</li>
+          <li><strong>Worker authentication:</strong> Matched the certificate fingerprint format forwarded by the load balancer to the format stored by the coordinator.</li>
+        </ul>
+      </div>
+    </section>
+    <!-- Put the infrastructure smoke test and measured laptop run side by side. -->
+    <section id="result" class="results" aria-labelledby="result-title">
+      <h2 id="result-title">What we verified</h2>
+      <div class="columns">
+        <article>
+          <h3>Cloud smoke test</h3>
+          <p>Two GCP CPU workers each performed one training step. Both updates arrived, and the coordinator saved <code>v1.safetensors</code>. It took about <strong>10 seconds</strong> from the first task request to the final result with both workers ready.</p>
+        </article>
+        <article>
+          <h3>Live two-laptop run</h3>
+          <p>Anwar and Taha each trained 50 steps per round on a separate data slice. The GCP coordinator completed <strong>20 rounds</strong> and saved <code>v20.safetensors</code>. It took about <strong>1 minute 36 seconds</strong> from the first model download request to the final save.</p>
+          <p>The final model reached <strong>65.26% accuracy</strong> on the 10,000 CIFAR-10 test images.</p>
+        </article>
+      </div>
+      <div class="evidence" aria-label="Live training evidence">
+        <span>2 laptops</span>
+        <span>50 steps per worker per round</span>
+        <span>20 completed rounds</span>
+      </div>
+      <p>These runs verified normal training. Worker stop-and-rejoin and coordinator recovery remain separate cloud tests.</p>
+    </section>
+  </main>
+  <script>
+    // Start with the system preference and let the presenter change it for the room.
+    const theme = document.getElementById("theme");
+    theme.addEventListener("click", () => {
+      const root = document.documentElement;
+      const current = root.dataset.theme ||
+        (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+      root.dataset.theme = current === "dark" ? "light" : "dark";
+    });
+  </script>
+</body>
+</html>

@@ -78,6 +78,9 @@ class Coordinator:
         self.state = new_state
 
     def _worker(self, state, fingerprint):
+        # The load balancer omits the final Base64 padding on SHA-256 fingerprints.
+        if not self.local_mode and len(fingerprint) == 43:
+            fingerprint += "="
         for worker_id, worker in state["workers"].items():
             if secrets.compare_digest(worker["fingerprint"], fingerprint):
                 return worker_id, worker
