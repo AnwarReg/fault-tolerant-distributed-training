@@ -113,19 +113,20 @@ svg text.m{fill:var(--mute)}
 .log .o{color:var(--ok)}
 .log .s{color:var(--warn)}
 /* live */
-.live{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
-@media(max-width:920px){.live{grid-template-columns:minmax(0,1fr)}}
-.card{border:1px solid var(--rule);padding:20px}
-.card h3{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.card .sub{font-size:14px;color:var(--mute);margin:2px 0 14px}
-.card td.v{font-family:"IBM Plex Mono",monospace;font-size:13.5px}
-.card td.v.pend{color:var(--warn)}
-.card td:first-child{white-space:normal}
-.big{display:flex;gap:12px;margin-bottom:14px}
-.big div{flex:1;background:var(--panel);padding:12px 14px}
-.big b{display:block;font:800 30px/1 "Barlow Condensed",sans-serif}
-.big b.pend{color:var(--warn)}
-.big span{font-size:13px;color:var(--mute)}
+.facts.four{grid-template-columns:repeat(4,minmax(0,1fr));margin:0 0 30px}
+@media(max-width:920px){.facts.four{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.facts.four .fact b{font-size:32px}
+.sub3{margin:34px 0 6px}
+.sub3:first-of-type{margin-top:0}
+td.pass{color:var(--ok);font-weight:600}td.untested{color:var(--warn);font-weight:600}
+.tbars{display:grid;gap:14px;margin:6px 0 0}
+.tbar b{display:block;font-size:15px;margin-bottom:5px}
+.tbar .row{display:flex;height:30px;background:var(--panel)}
+.tbar .row i{display:block;height:100%}
+.tbar .row i.tr{background:var(--acc)}.tbar .row i.sy{background:var(--acc3)}
+.tbar small{display:block;font:500 13px "IBM Plex Mono",monospace;color:var(--mute);margin-top:4px}
+.notes{margin:14px 0 0;padding-left:20px;font-size:14px;color:var(--mute)}
+.notes li{margin:5px 0}
 .disc{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:30px}
 @media(max-width:920px){.disc{grid-template-columns:minmax(0,1fr)}}
 .disc ol,.disc ul{margin:8px 0 0;padding-left:22px}
@@ -182,7 +183,7 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 <div><dt>FedAvg</dt><dd>The simplest way to combine: average the workers' updates and apply the average. ("Federated averaging.")</dd></div>
 <div><dt>DiLoCo</dt><dd>Also averages, but adds <i>momentum</i>: it remembers which direction recent rounds moved and keeps going that way, so one weak round doesn't stall progress. From a 2023 Google DeepMind paper on training over slow networks.</dd></div>
 <div><dt>Seed, and ±</dt><dd>A seed fixes the random choices in a run. We ran 3 seeds per setting and report average ± standard deviation, so you can tell a real difference from luck.</dd></div>
-<div><dt>Simulated time</dt><dd>The simulator charges a fixed 0.05 s per training step and 1 s per sync to compare speeds. These are guesses, not measurements. The live runs replace them.</dd></div>
+<div><dt>Simulated time</dt><dd>The simulator charges a fixed 0.05 s per training step and 1 s per sync to compare speeds. These are guesses, not measurements. §9 has the real values.</dd></div>
 <div><dt>Straggler</dt><dd>A worker that is still running but slow, for example a busy or weaker machine.</dd></div>
 <div><dt>NaN</dt><dd>"Not a number": what a computer produces from a math error like 0 ÷ 0. Any arithmetic involving NaN gives NaN, so it spreads.</dd></div>
 <div><dt>Size of an update</dt><dd>One number summarizing how big an update is overall (technically its norm, the length of the update as a vector). Used to catch absurdly large ones.</dd></div>
@@ -335,13 +336,70 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 </div></section>
 
 <section class="band" id="live"><div class="wrap">
-<h2>9. The real system <span class="tag pend" id="liveTag">numbers pending</span></h2>
-<p class="lede">Everything above came from the simulator. These two runs use Anwar's actual coordinator on real machines. The full-cloud run checked that every piece connects. The two-laptop run is the real training run, using the settings the experiments above picked. It answers what the simulator can't: how long a training step and a sync really take. It also checks the simulator: after 20 rounds the real system scored 65.3%, and the simulator with the same settings scored 65.5%.</p>
-<!-- To fill: edit the LIVE object at the top of the script below; the cards update. -->
-<div class="live">
-<div class="card" id="cardLocal"></div>
-<div class="card" id="cardCloud"></div>
+<h2>9. The real system <span class="tag">measured</span></h2>
+<p class="lede">Everything above came from the simulator. For these runs the coordinator ran on a private Google Cloud server behind an HTTPS load balancer, and our two laptops connected to it as workers over mutual TLS, each with half of the photos. The settings are the ones the experiments picked: sync every 50 steps, with DiLoCo. Taha's laptop trains on a GPU and Anwar's on a CPU. (Before this, a one-round run on cloud servers checked that enrolling, uploading, combining and saving all connect. It wasn't a training run.)</p>
+
+<div class="facts four">
+<div class="fact"><b>72.5%</b><span>after 40 rounds, 2,000 steps per laptop, with nothing going wrong</span></div>
+<div class="fact"><b>65.3% vs 65.5%</b><span>real system vs simulator after 20 rounds, same settings</span></div>
+<div class="fact"><b>−0.5 points</b><span>with workers stopped and disconnected on purpose (71.9% vs 72.4% at round 39)</span></div>
+<div class="fact"><b>4.7 s</b><span>per round on average, of which about 1 s is training</span></div>
 </div>
+
+<h3 class="sub3">Does the real system learn like the simulator?</h3>
+<p class="lede">We ran the same settings in the simulator with 2 workers and compared it round by round with the real run.</p>
+<div class="pair">
+<div class="scroll"><table>
+<thead><tr><th>Setup</th><th>1,000 steps<br>(20 rounds)</th><th>2,000 steps<br>(40 rounds)</th></tr></thead>
+<tbody>
+<tr class="hl"><td>Real system, two laptops</td><td class="best">65.3%</td><td class="best">72.5%</td></tr>
+<tr><td>Simulator, 2 workers</td><td>65.5%</td><td>72.0%</td></tr>
+<tr><td>Simulator, 4 workers (§3)</td><td>70.3%</td><td>76.0%</td></tr>
+<tr><td>One machine, no splitting (§7)</td><td>62.7%</td><td>69.4%</td></tr>
+</tbody></table>
+<p class="cap">Steps are per worker, so each column takes the same time. The real and 2-worker runs are single runs. The 4-worker and one-machine numbers at 2,000 steps average 3 seeds; at 1,000 they are read off the training curves, which were scored on 2,000 test photos instead of all 10,000.</p></div>
+<div><div class="key"><span><i style="background:var(--acc)"></i>real, two laptops</span><span><i style="background:var(--acc2)"></i>simulator, 2 workers</span><span><i style="background:var(--grey)"></i>simulator, 4 workers</span></div>
+<div class="fig"><svg id="realC"></svg></div>
+<p class="cap">Accuracy after each round. The dotted line is one machine after 2,000 steps.</p></div>
+</div>
+<p class="take"><b>In plain terms.</b> The real system finished within half a point of the simulator at both checkpoints. Real networking and encryption change how long a round takes, not what the model learns, so the simulator's accuracy results in §3 to §8 should hold on real machines. Given the same time, two laptops beat one machine by 3 points. They fall short of four simulated workers because each round covers half as many photos.</p>
+
+<h3 class="sub3">Breaking it on purpose</h3>
+<p class="lede">A fresh 40-round run from the same starting model with the same settings, with failures caused by hand at planned rounds. Which photos a worker trains on depends only on its slice and the round number, so both runs saw the same photos in the same order.</p>
+<div class="pair">
+<div class="scroll"><table>
+<thead><tr><th>What we did</th><th>What the coordinator did</th><th>Result</th></tr></thead>
+<tbody>
+<tr><td class="w">Anwar stopped his worker after round 4</td><td class="w">Noticed the missed heartbeats and closed rounds 5 and 6 with only Taha's update, each about 18 s late</td><td class="pass">handled</td></tr>
+<tr><td class="w">He restarted it after round 6</td><td class="w">Gave him back his own slice. Both updates were combined again from round 7</td><td class="pass">handled</td></tr>
+<tr><td class="w">Wi-Fi off on Anwar's laptop around round 10</td><td class="w">Round 11 waited 18.5 s. His worker reconnected by itself and its update was combined. The outage stayed under the 20 s cutoff, so nothing was dropped</td><td class="pass">handled</td></tr>
+<tr><td class="w">Both of us stopped after round 20</td><td class="w">With no workers alive, the model stayed at version 20 and no empty round was saved. Round 21 closed with Taha's update while Anwar was still reconnecting</td><td class="pass">handled</td></tr>
+<tr><td class="w">Coordinator restart planned at round 14</td><td class="w">Not done. The server's log shows no restart during the run</td><td class="untested">not tested</td></tr>
+<tr><td class="w">Updates rejected</td><td class="w">0 of 75</td><td></td></tr>
+</tbody></table></div>
+<div><div class="key"><span><i style="background:var(--acc)"></i>run with failures</span><span><i style="background:var(--grey)"></i>run without failures</span><span><i class="dot" style="background:var(--acc)"></i>update combined</span><span><i class="dot" style="background:none;border:2px solid var(--bad)"></i>missing</span></div>
+<div class="fig tall"><svg id="faultC"></svg></div>
+<p class="cap">Top: accuracy after each round. Bottom: whose update made it into each round. Shaded rounds closed with one update.</p></div>
+</div>
+<p class="take"><b>In plain terms.</b> Every failure we caused was handled without anyone touching the coordinator, and the model kept improving. By round 22 the run with failures had caught up. At round 39 it was 0.5 points behind (71.9% vs 72.4%), which is the size of the normal wobble between runs. After round 1, before anything had gone wrong, the two runs already differed by 3.6 points, because each laptop trained the other slice this time and GPUs and CPUs round numbers differently. So the failures cost at most about half a point.</p>
+
+<h3 class="sub3">Where the time goes</h3>
+<div class="pair even">
+<div class="tbars">
+<div class="tbar"><b>Taha's laptop (GPU)</b><div class="row"><i class="tr" style="width:8.3%"></i><i class="sy" style="width:91.7%"></i></div><small>0.008 s per step → 0.4 s training in a 4.7 s round</small></div>
+<div class="tbar"><b>Anwar's laptop (CPU)</b><div class="row"><i class="tr" style="width:20.8%"></i><i class="sy" style="width:79.2%"></i></div><small>0.019 s per step → 1.0 s training in a 4.7 s round</small></div>
+<div class="key" style="margin-top:2px"><span><i style="background:var(--acc)"></i>training</span><span><i style="background:var(--acc3)"></i>downloading, uploading, waiting for the next round</span></div>
+</div>
+<div>
+<p style="margin:0 0 10px">The simulator guessed 0.05 s per step and 1 s per sync. On the real system steps were 3 to 6 times faster than that guess, and a sync took about 3 to 4 s, more than the training itself. Part of the wait is the worker asking for its next task only every 3 s.</p>
+<p style="margin:0">That makes syncing rarely matter even more. Our 40 rounds took about 3 minutes. Syncing after every step would mean 2,000 rounds: about 2.6 hours at this round time.</p>
+</div>
+</div>
+<ul class="notes">
+<li>One run of each, so small gaps between runs are within noise.</li>
+<li>The run with failures stopped at round 39, so the two runs are compared there.</li>
+<li>The run without failures was paused after round 20 and resumed. Anwar's worker came back a few seconds late, so round 21 combined one update. Each laptop's inner optimizer also started fresh at round 21.</li>
+</ul>
 </div></section>
 
 <section class="band" id="disc"><div class="wrap">
@@ -354,33 +412,30 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 <li><b>Crashed workers are cheap.</b> Because the coordinator counts only the work that actually arrived, a round with missing workers still moves the model in the right direction, just less precisely. That is why we skip a dead worker's share instead of reassigning it.</li>
 <li><b>Broken updates are expensive.</b> One bad update out of 160 wrecked every unprotected run. A check of about 40 lines of code caught all 35.</li>
 <li><b>Slow workers are a trade-off</b> between time and accuracy, and the coordinator's timeout is where we choose.</li>
+<li><b>The simulator was right about accuracy.</b> The real two-laptop run landed within half a point of it, and stopping and disconnecting workers cost at most half a point.</li>
 </ol>
 </div>
 <div>
 <h3>Limits</h3>
 <ul>
-<li>Simulated time uses guessed costs (0.05 s per step, 1 s per sync). The accuracy results don't depend on those guesses; the speed comparisons do. The live runs give real numbers.</li>
+<li>Simulated time uses guessed costs (0.05 s per step, 1 s per sync). On the real system steps were faster and syncs slower (§9). The accuracy results don't depend on those guesses; the speed comparisons do.</li>
+<li>The coordinator restart was only tested in the simulator. It never happened during the real run with failures.</li>
 <li>Every worker got a balanced mix of all 10 categories. Real data is often lopsided (one worker has mostly cats), and then losing a worker removes whole categories from a round, so crashes would probably hurt more. We haven't tested that.</li>
 <li>Small scale: 4 workers, a 360K-weight model, one dataset. We see the same pattern as the DiLoCo paper, which used far bigger models, but not at its scale.</li>
 <li>We didn't tune the 10× size cutoff, the go-back rule, or DiLoCo's momentum settings.</li>
 <li>3 seeds settle the big effects, not close calls like H = 10 vs H = 50.</li>
 </ul>
 <h3 style="margin-top:20px">Next</h3>
-<p class="sm" style="margin:4px 0 0">Fill in the live-run numbers, redo the sync experiment with real step and sync times, test crashes with lopsided data, and compare against existing tools: PyTorch's built-in distributed training and torchft, a fault-tolerance library.</p>
+<p class="sm" style="margin:4px 0 0">Test the coordinator restart on the real system, redo the sync experiment with the measured step and sync times, test crashes with lopsided data, and compare against existing tools: PyTorch's built-in distributed training and torchft, a fault-tolerance library.</p>
 </div>
 </div>
 </div></section>
 
-<footer><div class="wrap">Sources: <span class="mono">ml/results/</span> (sync, failures, stragglers, guardrails, baseline, demo.json), full sweep run 3 Dec 2026 on an RTX 4060 laptop. Write-up: <span class="mono">ml/ML_CONTRIBUTION.md</span>.</div></footer>
+<footer><div class="wrap">Sources: <span class="mono">ml/results/</span> (sync, failures, stragglers, guardrails, baseline, demo.json), full sweep run 3 Dec 2026 on an RTX 4060 laptop. Live runs 6 Dec 2026: <span class="mono">live_run/baseline-v40</span>, <span class="mono">live_run/faults-v39</span>, scored with <span class="mono">ml/evaluate.py</span>. Write-up: <span class="mono">ml/ML_CONTRIBUTION.md</span>.</div></footer>
 
 <script>
-/* ===== Live-run numbers: replace null with values from evaluate.py ===== */
-const LIVE={
- local:{title:"Training run: two laptops",sub:"Coordinator on the private cloud server (HTTPS + mTLS), our two laptops as workers, one half of the photos each. H = 50, DiLoCo. We ran 20 rounds, then continued to 40, so each laptop trained 2,000 steps like a worker in the sweep. No failures injected.",
-  rows:[["Steps between syncs (H)","50"],["Rounds completed","20, then continued to 40"],["Time per training step (Taha / Anwar)",null],["Round time (median)",null],["Data sent per round (model + update)","about 2.9 MB"],["Test accuracy after 20 rounds (1,000 steps each)","65.3%"],["Simulator, same settings, 1,000 steps","65.5%"],["Final test accuracy (40 rounds, 2,000 steps each)",null],["Simulator, same settings, 2,000 steps","72.0%"]]},
- cloud:{title:"Pipeline test: full cloud",sub:"Coordinator and two CPU-only worker servers all in the cloud. One round with a single training step per worker: a check that every piece connects, not a training run.",
-  rows:[["Steps between syncs (H)","1"],["Rounds completed","1"],["Both updates merged, new model saved","yes"],["Round time (median)","about 10 s"],["Final test accuracy",null],["Failures tested","none (not part of this run)"]]}
-};
+/* ===== Live runs (ml/evaluate.py on live_run/baseline-v40 and live_run/faults-v39; simulator 2 workers) ===== */
+const R={"clean":[0.0686,0.2577,0.3893,0.4316,0.4566,0.4424,0.5139,0.5277,0.5551,0.5691,0.579,0.5947,0.6017,0.6044,0.63,0.6336,0.6329,0.6417,0.6373,0.6564,0.6526,0.6581,0.6652,0.6686,0.6808,0.666,0.6898,0.6819,0.6918,0.7019,0.7002,0.7102,0.712,0.7049,0.7102,0.7174,0.7129,0.7015,0.7202,0.7243,0.7252],"fault":[0.0686,0.2936,0.3765,0.4187,0.4595,0.4217,0.4525,0.52,0.5427,0.5566,0.5516,0.5783,0.592,0.5962,0.6144,0.6152,0.6227,0.63,0.6403,0.6453,0.6524,0.6326,0.6648,0.6617,0.6672,0.6738,0.6852,0.6905,0.7021,0.7016,0.7036,0.7067,0.7063,0.7101,0.709,0.7159,0.7152,0.7096,0.7094,0.7193],"sim2":[0.296,0.386,0.436,0.447,0.494,0.506,0.5315,0.547,0.579,0.561,0.58,0.597,0.594,0.61,0.633,0.6395,0.636,0.6635,0.659,0.6645,0.6725,0.686,0.676,0.681,0.686,0.686,0.6925,0.6945,0.697,0.692,0.7035,0.718,0.7095,0.719,0.7055,0.715,0.7035,0.7125,0.7175,0.7145],"grid":[[1,1,3.2],[1,1,1.5],[1,1,5.5],[1,1,1.3],[1,0,18.2],[1,0,18.3],[1,1,9.2],[1,1,null],[1,1,3.1],[1,1,1.4],[1,1,18.5],[1,1,1.2],[1,1,1.3],[1,1,3.0],[1,1,1.5],[1,1,1.7],[1,1,4.6],[1,1,3.7],[1,1,1.2],[1,1,1.6],[1,0,26.6],[1,1,3.3],[1,1,1.5],[1,1,null],[1,1,3.0],[1,1,null],[1,1,3.1],[1,1,1.4],[1,1,4.5],[1,1,1.4],[1,1,5.0],[1,1,3.3],[1,1,2.0],[1,1,3.1],[1,1,1.9],[1,1,1.5],[1,1,3.5],[1,1,null],[1,1,3.1]]};
 const D={"sync":[[1,[0.7348,0.0053],[0.3166,0.188],[0.7297,0.7345,0.7403],[0.4118,0.438,0.1],2100],[10,[0.748,0.0116],[0.7674,0.0045],[0.7348,0.7569,0.7522],[0.7623,0.7709,0.7691],300],[50,[0.7424,0.0045],[0.7595,0.0034],[0.7375,0.7463,0.7434],[0.7564,0.7589,0.7632],140],[200,[0.7391,0.0017],[0.734,0.0045],[0.7376,0.741,0.7386],[0.7297,0.7387,0.7335],110],[500,[0.7341,0.0022],[0.7183,0.0032],[0.7359,0.7317,0.7346],[0.7176,0.7156,0.7218],104]],"tc":{"d10":[[1.5,0.2068],[16.5,0.4545],[31.5,0.5332],[46.5,0.5753],[61.5,0.6292],[76.5,0.6518],[91.5,0.6623],[106.5,0.6843],[121.5,0.7025],[136.5,0.7088],[151.5,0.7277],[166.5,0.7298],[181.5,0.736],[196.5,0.7492],[211.5,0.7432],[226.5,0.7427],[241.5,0.7512],[256.5,0.752],[271.5,0.7548],[286.5,0.7567],[300.0,0.7635]],"d50":[[3.5,0.2832],[10.5,0.4377],[17.5,0.5133],[24.5,0.5548],[31.5,0.601],[38.5,0.6275],[45.5,0.6433],[52.5,0.6672],[59.5,0.6817],[66.5,0.6835],[73.5,0.7028],[80.5,0.7098],[87.5,0.719],[94.5,0.7327],[101.5,0.7327],[108.5,0.7328],[115.5,0.7472],[122.5,0.7498],[129.5,0.7605],[136.5,0.7558],[140.0,0.7617]],"d200":[[11.0,0.4265],[22.0,0.5128],[33.0,0.5832],[44.0,0.631],[55.0,0.6637],[66.0,0.6847],[77.0,0.7007],[88.0,0.715],[99.0,0.7263],[110.0,0.7315]],"d500":[[26.0,0.4975],[52.0,0.5985],[78.0,0.6842],[104.0,0.7177]],"a1":[[1.05,0.1145],[106.05,0.4322],[211.05,0.5025],[316.05,0.5442],[421.05,0.5787],[526.05,0.6043],[631.05,0.626],[736.05,0.6392],[841.05,0.6548],[946.05,0.6712],[1051.05,0.6788],[1156.05,0.69],[1261.05,0.6885],[1366.05,0.703],[1471.05,0.7053],[1576.05,0.7223],[1681.05,0.7347],[1786.05,0.73],[1891.05,0.7388],[1996.05,0.7398],[2100.0,0.7438]],"d1":[[1.05,0.1092],[106.05,0.1757],[211.05,0.1437],[316.05,0.1807],[421.05,0.2118],[526.05,0.1952],[631.05,0.2457],[736.05,0.243],[841.05,0.267],[946.05,0.2762],[1051.05,0.264],[1156.05,0.277],[1261.05,0.274],[1366.05,0.2957],[1471.05,0.2897],[1576.05,0.3078],[1681.05,0.2772],[1786.05,0.2958],[1891.05,0.3047],[1996.05,0.3068],[2100.0,0.3207]]},"fail":[[0.0,[0.7592,0.0045],[0.7593,0.7547,0.7637],4,0],[0.05,[0.7517,0.0048],[0.7552,0.7462,0.7536],3.26,27],[0.1,[0.7355,0.0183],[0.7471,0.7144,0.7451],3.0,32],[0.2,[0.7094,0.0128],[0.7049,0.7239,0.6995],2.55,44],[0.3,[0.6966,0.0035],[0.6979,0.6992,0.6926],2.09,48]],"slow":{"slow_wait_0.1":[[0.7599,0.0017],[242.5,22.9129],[0,0,0]],"slow_wait_0.3":[[0.7608,0.0052],[347.5,4.3301],[0,0,0]],"slow_skip_0.1":[[0.754,0.004],[157.0833,3.8188],[12,20,18]],"slow_skip_0.3":[[0.7357,0.0085],[174.5833,0.7217],[42,51,47]]},"guard":{"on":[[0.249,0.398,0.449,0.473,0.505,0.5345,0.57,0.579,0.5835,0.6095,0.6335,0.638,0.644,0.6525,0.662,0.6715,0.6755,0.6895,0.6825,0.7,0.7075,0.7,0.702,0.7125,0.7165,0.7235,0.728,0.722,0.7305,0.74,0.7345,0.7325,0.7515,0.754,0.7515,0.7485,0.757,0.749,0.7505,0.7605],[0.2965,0.3985,0.4415,0.4845,0.507,0.4985,0.552,0.5705,0.594,0.61,0.6145,0.6375,0.646,0.648,0.66,0.679,0.6865,0.69,0.696,0.7025,0.716,0.721,0.712,0.718,0.724,0.735,0.74,0.74,0.73,0.7455,0.742,0.743,0.7385,0.7485,0.7455,0.747,0.7485,0.7425,0.7545,0.7505],[0.3035,0.3925,0.4325,0.4695,0.5265,0.5215,0.5565,0.5675,0.601,0.6165,0.615,0.6335,0.6435,0.651,0.6655,0.6685,0.6795,0.6835,0.6915,0.6965,0.6945,0.6995,0.7165,0.719,0.726,0.7195,0.721,0.7265,0.73,0.7365,0.7325,0.736,0.747,0.752,0.7465,0.75,0.752,0.7475,0.7615,0.765]],"off":[[0.2365,0.403,0.4525,0.477,0.5075,0.5295,0.571,0.581,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098],[0.2935,0.403,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098],[0.2975,0.4025,0.429,0.4715,0.53,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098,0.098]],"onacc":[0.7563,0.0036],"offacc":[0.1,0.0],"corrupt":[8,16,11],"collapse":[8,2,5]},"base":{"b2":[0.6942,0.0065],"b8":[0.7857,0.0091],"b8c":[[500,0.5481],[1000,0.6274],[1500,0.6578],[2000,0.6953],[2500,0.7095],[3000,0.7251],[3500,0.7402],[4000,0.7557],[4500,0.7592],[5000,0.7631],[5500,0.7658],[6000,0.7699],[6500,0.7809],[7000,0.781],[7500,0.7821],[8000,0.7857]],"d50c":[[50,0.2803],[100,0.3957],[150,0.4413],[200,0.4807],[250,0.5197],[300,0.5277],[350,0.5637],[400,0.5763],[450,0.601],[500,0.6202],[550,0.6275],[600,0.6332],[650,0.647],[700,0.6552],[750,0.671],[800,0.675],[850,0.6793],[900,0.684],[950,0.6902],[1000,0.7025],[1050,0.7065],[1100,0.7098],[1150,0.7153],[1200,0.7202],[1250,0.7215],[1300,0.7267],[1350,0.7333],[1400,0.7353],[1450,0.7333],[1500,0.7367],[1550,0.7365],[1600,0.746],[1650,0.7418],[1700,0.7485],[1750,0.7468],[1800,0.7502],[1850,0.7552],[1900,0.7568],[1950,0.7615],[2000,0.7608]]},"demo":[{"r":0,"acc":0.2845,"p":3,"rej":{"3":"non-finite"},"st":["ok","ok","ok","corrupt"],"t":3.5},{"r":1,"acc":0.4045,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":7.0},{"r":2,"acc":0.444,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":10.5},{"r":3,"acc":0.466,"p":2,"rej":{"0":"non-finite","3":"norm 2.36e+03 > 10.0x median 2.55"},"st":["corrupt","ok","ok","corrupt"],"t":14.0},{"r":4,"acc":0.5115,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":17.5},{"r":5,"acc":0.5255,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":26.0},{"r":6,"acc":0.553,"p":3,"rej":{},"st":["ok","slow","ok","ok"],"t":30.75},{"r":7,"acc":0.579,"p":4,"rej":{},"st":["ok","ok","ok","ok"],"t":34.25},{"r":8,"acc":0.565,"p":2,"rej":{"0":"norm 2.22e+03 > 10.0x median 2.27"},"st":["corrupt","ok","ok","down"],"t":37.75},{"r":9,"acc":0.6005,"p":3,"rej":{},"st":["ok","ok","ok","down"],"t":41.25}]};
 {
 const $=id=>document.getElementById(id);
@@ -491,17 +546,32 @@ $('play').onclick=()=>{if(timer){clearInterval(timer);timer=null;$('play').textC
 $('reset').onclick=()=>{if(timer){clearInterval(timer);timer=null;$('play').textContent='▶ Play'}setDemo(0)};
 $('scrub').oninput=e=>setDemo(+e.target.value);
 
-/* live cards */
-function card(el,c){const filled=c.rows.filter(r=>r[1]!=null).length,acc=(c.rows.find(r=>/final test accuracy/i.test(r[0]))||c.rows.find(r=>/accuracy/i.test(r[0])))[1],rt=c.rows.find(r=>/round time/i.test(r[0]))[1];
- const v=x=>x==null?'<b class="pend">TBD</b>':`<b>${x}</b>`;
- el.innerHTML=`<h3>${c.title}<span class="tag ${filled==c.rows.length?'':'pend'}">${filled}/${c.rows.length} filled</span></h3><p class="sub">${c.sub}</p>
- <div class="big"><div>${v(acc)}<span>final test accuracy</span></div><div>${v(rt)}<span>median round time</span></div></div>
- <table><tbody>${c.rows.map(r=>`<tr><td>${r[0]}</td><td class="v ${r[1]==null?'pend':''}">${r[1]==null?'[PLACEHOLDER]':r[1]}</td></tr>`).join('')}</tbody></table>`;return filled==c.rows.length}
-const allLive=[card($('cardLocal'),LIVE.local),card($('cardCloud'),LIVE.cloud)].every(Boolean);
-if(allLive){$('liveTag').textContent='measured';$('liveTag').classList.remove('pend')}
+/* live charts */
+function drawReal(s){const W=s.clientWidth,H=s.clientHeight,nr=narrow(W),l=48,r=nr?14:118,t=16,b=40,lo=.25,hi=.8,X=v=>l+v/40*(W-l-r),Y=v=>t+(hi-v)/(hi-lo)*(H-t-b),o={s:''};
+ yGrid(o,[.3,.4,.5,.6,.7,.8],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ [0,10,20,30,40].forEach(v=>o.s+=T(X(v),H-b+18,v,'middle','m'));o.s+=T((l+W-r)/2,H-4,'round (50 steps per worker each)','middle','m');
+ const G=css('--grey'),A2=css('--acc2'),A=css('--acc');
+ o.s+=L(X(0),Y(.694),X(40),Y(.694),G,1.5,'stroke-dasharray="2 5"');
+ const s4=D.base.d50c.map((p,i)=>[X(i+1),Y(p[1])]),s2=R.sim2.map((v,i)=>[X(i+1),Y(v)]),re=R.clean.slice(1).map((v,i)=>[X(i+1),Y(v)]);
+ o.s+=P(s4,G,2,'stroke-dasharray="6 4"')+P(s2,A2,2.5,'stroke-dasharray="6 4"')+P(re,A,3);
+ if(!nr){const lab=[[.7608,'4 workers, sim',G],[.7145,'2 workers, sim',A2],[.7252,'two laptops, real',A],[.694,'1 machine',G]].sort((a,b)=>b[0]-a[0]);
+  let last=-1e9;lab.forEach(([v,txt,c])=>{let y=Math.max(Y(v)+4,last+16);last=y;o.s+=T(X(40)+8,y,txt,'start','',`fill="${c}" font-weight="600"`)})}
+ s.innerHTML=o.s}
+function drawFault(s){const W=s.clientWidth,H=s.clientHeight,nr=narrow(W),l=nr?52:60,r=14,t=26,gridH=70,gap=34,b=36,n=39,X=v=>l+(v-.5)/n*(W-l-r),cw=(W-l-r)/n,chartB=H-b-gridH-gap,lo=.25,hi=.8,Y=v=>t+(hi-v)/(hi-lo)*(chartB-t),o={s:''};
+ const A=css('--acc'),G=css('--grey'),B=css('--bad');
+ R.grid.forEach((g,i)=>{if(!(g[0]&&g[1]))o.s+=`<rect x="${X(i+1)-cw/2}" y="${t}" width="${cw}" height="${H-b-t}" fill="${B}" opacity=".12"/>`});
+ yGrid(o,[.3,.4,.5,.6,.7,.8],Y,l,W-r,v=>(v*100).toFixed(0)+'%');
+ o.s+=P(R.clean.slice(1,40).map((v,i)=>[X(i+1),Y(v)]),G,2)+P(R.fault.slice(1).map((v,i)=>[X(i+1),Y(v)]),A,3);
+ const ev=nr?[[5.5,'stop'],[11,'Wi-Fi'],[21,'both stop']]:[[5.5,'Anwar stops'],[11,'Wi-Fi off'],[21,'both stop']];
+ ev.forEach(([x,txt])=>o.s+=L(X(x),t-4,X(x),t+6,css('--ink'),1.5)+T(X(x),t-8,txt,'middle','',`font-weight="600"`));
+ const gy=chartB+gap,rowH=gridH/2,rr=Math.max(2.5,Math.min(cw*.36,rowH*.32));
+ ['Taha','Anwar'].forEach((w,k)=>o.s+=T(l-10,gy+rowH*(k+.5)+4,w,'end','m'));
+ R.grid.forEach((g,i)=>{[0,1].forEach(k=>{const cx=X(i+1),cy=gy+rowH*(k+.5);o.s+=g[k]?C(cx,cy,rr,A):C(cx,cy,rr-1,'none',`stroke="${B}" stroke-width="2"`)})});
+ [1,5,10,15,20,25,30,35,39].forEach(v=>o.s+=T(X(v),H-b+20,v,'middle','m'));o.s+=T((l+W-r)/2,H-2,'round','middle','m');
+ s.innerHTML=o.s}
 
 /* theme + redraw */
-const charts=[['syncA',drawSyncA],['syncC',drawSyncC],['failC',drawFail],['slowC',drawSlow],['guardC',drawGuard],['baseC',drawBase],['demoC',drawDemo]];
+const charts=[['syncA',drawSyncA],['syncC',drawSyncC],['failC',drawFail],['slowC',drawSlow],['guardC',drawGuard],['baseC',drawBase],['demoC',drawDemo],['realC',drawReal],['faultC',drawFault]];
 const redraw=()=>charts.forEach(([id,fn])=>fn($(id)));
 const ro=new ResizeObserver(es=>es.forEach(e=>{const c=charts.find(c=>c[0]==e.target.id);if(c)c[1](e.target)}));
 charts.forEach(([id])=>ro.observe($(id)));
