@@ -162,24 +162,37 @@ Final test accuracy was 59.4% after 500 steps per worker. The model improved in 
 
 ## 6. Live runs on the real system
 
-The simulator numbers above are complete. Two runs use the real coordinator. The cloud run was a one-round smoke test of the pipeline. The two-laptop run is the training run, set up with the settings the sweep picked. The full procedure is in `ml/LIVE_RUN.md`. I score the saved model versions on my laptop with `ml/evaluate.py`, since the coordinator does not compute test accuracy.
+The simulator numbers above are complete. Two runs use the real coordinator. The cloud run was a one-round smoke test of the pipeline. The two-laptop run is the training run, with the settings the sweep picked. The procedure is in `ml/LIVE_RUN.md`. I score the saved model versions on my laptop with `ml/evaluate.py`, since the coordinator does not compute test accuracy.
 
 ### 6a. Training run: two laptops on the cloud coordinator
 
-The coordinator runs on the private GCP VM behind the HTTPS load balancer. Anwar's laptop and mine are enrolled as workers with mTLS, and each laptop has one of the 2 data slices. The run uses H=50, DiLoCo, drop policy and 20 rounds. Anwar's worker is killed after round 8 and rejoins after round 11.
+The coordinator runs on the private GCP VM behind the HTTPS load balancer. Anwar's laptop and mine are enrolled as workers with mTLS, and each laptop has one of the 2 IID data slices. The run uses H=50 and DiLoCo, the best setting in the sweep. Nothing was killed: this run measures training on real hardware, and the failure behavior is covered by the simulator results in section 5 and the local rehearsal in `ml/LIVE_RUN.md`.
+
+We ran it in two parts. The first 20 rounds took about 1 minute 36 seconds, roughly 5 s per round. Since that was fast, we continued from v20 to v40, so each laptop trained 2,000 steps, the same per-worker budget as the sweep. Restarting the workers between the two parts reset each laptop's inner AdamW state at round 21. The model and the outer momentum carried over, since the coordinator stores them.
 
 | Measurement | Value |
 | --- | --- |
 | Workers | 2 laptops (one trains on a GPU, one on CPU) |
 | Local steps per round (H) | 50 |
-| Rounds completed | `[PLACEHOLDER]` |
-| Median step time, laptop A / laptop B | `[PLACEHOLDER]` / `[PLACEHOLDER]` |
-| Median round time | `[PLACEHOLDER]` |
+| Rounds completed | 20, then continued to `[PLACEHOLDER: 40]` |
+| Median step time, Taha / Anwar | `[PLACEHOLDER]` / `[PLACEHOLDER]` |
+| Median round time | `[PLACEHOLDER]` (about 5 s from the first 20 rounds) |
 | Model download + update upload per round | about 2.9 MB (1.4 MB each way) |
-| Final test accuracy | `[PLACEHOLDER]` |
-| Worker killed mid-round: time until round closed without it | `[PLACEHOLDER]` |
-| Rejoined worker got its slice back and merged? | `[PLACEHOLDER]` |
-| Coordinator restart: round and model version preserved? | `[PLACEHOLDER]` |
+| Test accuracy at v20 (1,000 steps per laptop) | 65.26% |
+| Test accuracy at v40 (2,000 steps per laptop) | `[PLACEHOLDER]` |
+
+To check the real system against the simulator, I ran the simulator with the same settings (2 workers, H=50, DiLoCo, seed 0):
+
+| Setup | Steps per worker | Test accuracy |
+| --- | --- | --- |
+| Real run, two laptops | 1,000 | 65.26% |
+| Simulator, 2 workers | 1,000 | 65.54% |
+| Real run, two laptops | 2,000 | `[PLACEHOLDER]` |
+| Simulator, 2 workers | 2,000 | 72.03% |
+| Simulator sweep, 4 workers (3 seeds) | 2,000 | 76.0% |
+| One machine (3 seeds) | 2,000 | 69.4% |
+
+At 1,000 steps the real run came within 0.3 points of the simulator. The coordinator, the network and the mTLS layer change how long a round takes, not what the model learns, so the simulator's accuracy results should carry over to the deployed system. The 4-worker sweep number is higher because each round covers twice as much data.
 
 ### 6b. Pipeline smoke test: full cloud
 
@@ -195,7 +208,7 @@ The setup is the same private coordinator VM with two private CPU worker VMs (`t
 | Test accuracy of v1 | `[PLACEHOLDER]` (expected near 10%, chance level, after one step) |
 | Worker stopped / coordinator restarted | not part of this run |
 
-The measured sync time matters beyond the demo. Every simulated time in section 5 assumes 1 second per sync and 0.05 s per step. Once we have the real values, I can rerun the sync sweep with `--comm-time` and `--step-time` set from the two-laptop run and see whether H=50 is still the right choice on actual hardware.
+The measured round time matters beyond the demo. Every simulated time in section 5 assumes 1 second per sync and 0.05 s per step. With the real values from the two-laptop run, I can rerun the sync sweep with `--comm-time` and `--step-time` set to them and see whether H=50 is still the right choice on actual hardware.
 
 ## 7. Discussion
 

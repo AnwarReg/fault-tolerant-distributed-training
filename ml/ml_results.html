@@ -336,7 +336,7 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 
 <section class="band" id="live"><div class="wrap">
 <h2>9. The real system <span class="tag pend" id="liveTag">numbers pending</span></h2>
-<p class="lede">Everything above came from the simulator. These two runs use Anwar's actual coordinator on real machines. The full-cloud run checked that every piece connects. The two-laptop run is the real training run, using the settings the experiments above picked. It answers what the simulator can't: how long a training step and a sync really take, and whether crash recovery works on real machines.</p>
+<p class="lede">Everything above came from the simulator. These two runs use Anwar's actual coordinator on real machines. The full-cloud run checked that every piece connects. The two-laptop run is the real training run, using the settings the experiments above picked. It answers what the simulator can't: how long a training step and a sync really take. It also checks the simulator: after 20 rounds the real system scored 65.3%, and the simulator with the same settings scored 65.5%.</p>
 <!-- To fill: edit the LIVE object at the top of the script below; the cards update. -->
 <div class="live">
 <div class="card" id="cardLocal"></div>
@@ -374,10 +374,10 @@ footer{padding:28px max(5vw,16px) 46px;color:var(--mute);font-size:14px}
 <footer><div class="wrap">Sources: <span class="mono">ml/results/</span> (sync, failures, stragglers, guardrails, baseline, demo.json), full sweep run 3 Dec 2026 on an RTX 4060 laptop. Write-up: <span class="mono">ml/ML_CONTRIBUTION.md</span>.</div></footer>
 
 <script>
-/* ===== Live-run numbers: replace null with values when Anwar pushes them ===== */
+/* ===== Live-run numbers: replace null with values from evaluate.py ===== */
 const LIVE={
- local:{title:"Training run: two laptops",sub:"Coordinator on the private cloud server (HTTPS + mTLS), our two laptops as workers, one half of the photos each. H = 50, DiLoCo, 20 rounds; one laptop's worker is killed after round 8 and rejoins after round 11.",
-  rows:[["Steps between syncs (H)","50"],["Rounds completed",null],["Time per training step (laptop A / B)",null],["Round time (median)",null],["Data sent per round (model + update)","about 2.9 MB"],["Final test accuracy",null],["After killing a worker: time until the round closed",null],["Restarted worker got its half back and merged?",null]]},
+ local:{title:"Training run: two laptops",sub:"Coordinator on the private cloud server (HTTPS + mTLS), our two laptops as workers, one half of the photos each. H = 50, DiLoCo. We ran 20 rounds, then continued to 40, so each laptop trained 2,000 steps like a worker in the sweep. No failures injected.",
+  rows:[["Steps between syncs (H)","50"],["Rounds completed","20, then continued to 40"],["Time per training step (Taha / Anwar)",null],["Round time (median)",null],["Data sent per round (model + update)","about 2.9 MB"],["Test accuracy after 20 rounds (1,000 steps each)","65.3%"],["Simulator, same settings, 1,000 steps","65.5%"],["Final test accuracy (40 rounds, 2,000 steps each)",null],["Simulator, same settings, 2,000 steps","72.0%"]]},
  cloud:{title:"Pipeline test: full cloud",sub:"Coordinator and two CPU-only worker servers all in the cloud. One round with a single training step per worker: a check that every piece connects, not a training run.",
   rows:[["Steps between syncs (H)","1"],["Rounds completed","1"],["Both updates merged, new model saved","yes"],["Round time (median)","about 10 s"],["Final test accuracy",null],["Failures tested","none (not part of this run)"]]}
 };
@@ -492,7 +492,7 @@ $('reset').onclick=()=>{if(timer){clearInterval(timer);timer=null;$('play').text
 $('scrub').oninput=e=>setDemo(+e.target.value);
 
 /* live cards */
-function card(el,c){const filled=c.rows.filter(r=>r[1]!=null).length,acc=c.rows.find(r=>/accuracy/i.test(r[0]))[1],rt=c.rows.find(r=>/round time/i.test(r[0]))[1];
+function card(el,c){const filled=c.rows.filter(r=>r[1]!=null).length,acc=(c.rows.find(r=>/final test accuracy/i.test(r[0]))||c.rows.find(r=>/accuracy/i.test(r[0])))[1],rt=c.rows.find(r=>/round time/i.test(r[0]))[1];
  const v=x=>x==null?'<b class="pend">TBD</b>':`<b>${x}</b>`;
  el.innerHTML=`<h3>${c.title}<span class="tag ${filled==c.rows.length?'':'pend'}">${filled}/${c.rows.length} filled</span></h3><p class="sub">${c.sub}</p>
  <div class="big"><div>${v(acc)}<span>final test accuracy</span></div><div>${v(rt)}<span>median round time</span></div></div>

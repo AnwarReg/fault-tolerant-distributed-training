@@ -4,6 +4,10 @@ This is the run whose numbers go in the presentation. The coordinator runs on th
 
 The one-round cloud run on 6 December (H=1, one round, two CPU VMs) stays in the write-up as the pipeline smoke test. It verified the whole path end to end: enrollment, shard assignment, upload, merge, checkpoint. It wasn't meant to train the model.
 
+## What we ran on 6 December
+
+A clean training run with no failures injected: both laptops ran `--rounds 20` (each worker exits by itself after 20 rounds), so the failure script below was skipped. The first 20 rounds took about 1 minute 36 seconds and v20 scored 65.26%, against 65.54% for the simulator with the same settings (`python simulate.py --workers 2 --total-steps 1000 --local-steps 50 --outer nesterov --seed 0`). We then restarted the logger and both workers with `--rounds 20` again, continuing from v20 to v40, so each laptop trained 2,000 steps like a worker in the sweep. The simulator gives 72.03% for 2 workers at 2,000 steps. `evaluate.py` treats the pause between the two parts as a gap in the log and doesn't count it in any round's time.
+
 ## Settings
 
 | Setting | Value | Where it comes from |

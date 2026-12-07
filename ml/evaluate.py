@@ -5,7 +5,8 @@
 
 --models      folder with v0.safetensors, v1.safetensors, ... (momentum files are skipped)
 --status-log  optional, the JSONL file from status_log.py: adds round times, dropped
-              slices, rejections, and coordinator restarts
+              slices, rejections, and gaps in the log (a coordinator restart, or the
+              logger stopped and started again), with whether state survived each
 --updates     optional, the bucket's updates/ folder: adds each worker's training time
               per round, from the metadata the worker wrote into its update file
 
@@ -59,12 +60,17 @@ def rounds_from_log(entries, every):
     """One record per new model version: when it appeared and what the round looked like."""
     rounds, start, first_submit, live_min = {}, None, None, None
     prev = None
+    gap_limit = max(2.5, 2.5 * every)
     for e in entries:
         s, t = e["status"], e["t"]
         v = s.get("model_version")
         if prev is None:
             prev = e
             continue
+        if t - prev["t"] > gap_limit:
+            # The log has a hole (logger restarted, or coordinator down): don't time
+            # a round across it. The round's clock restarts at its next slice claim.
+            start, first_submit, live_min = None, None, None
         pv = prev["status"].get("model_version")
         if start is None and s.get("slice_claims"):
             start = t
@@ -88,19 +94,21 @@ def rounds_from_log(entries, every):
             start, first_submit, live_min = t, None, None
         prev = e
 
-    restarts = []
+    gaps = []
     for a, b in zip(entries, entries[1:]):
         gap = b["t"] - a["t"]
-        if gap > max(2.5, 2.5 * every):
+        if gap > gap_limit:
             sa, sb = a["status"], b["status"]
-            restarts.append({
+            gaps.append({
                 "down_seconds": round(gap, 1),
                 "before": {"round_id": sa.get("round_id"), "model_version": sa.get("model_version")},
                 "after": {"round_id": sb.get("round_id"), "model_version": sb.get("model_version")},
                 "state_preserved": (sa.get("model_version") == sb.get("model_version") and
                                     sa.get("round_id") == sb.get("round_id")),
             })
-    return rounds, restarts
+    # A gap is either a coordinator restart or the logger being stopped and started
+    # again; either way state_preserved says whether round and version survived it.
+    return rounds, gaps
 
 
 def worker_times(updates_dir):
@@ -142,9 +150,9 @@ def main():
     files = model_files(args.models)
     if not files:
         raise SystemExit(f"no v*.safetensors files in {args.models}")
-    log_rounds, restarts = ({}, [])
+    log_rounds, gaps = ({}, [])
     if args.status_log:
-        log_rounds, restarts = rounds_from_log(read_log(args.status_log), args.log_every)
+        log_rounds, gaps = rounds_from_log(read_log(args.status_log), args.log_every)
     times = worker_times(args.updates) if args.updates else {}
 
     rows = []
@@ -191,7 +199,7 @@ def main():
         "rounds_with_dropped_slice": [r["version"] for r in trained if r.get("dropped")],
         "drop_round_wait_seconds": [r.get("wait_for_last_slice") for r in trained if r.get("dropped")],
         "rejected": {r["version"]: r["rejected"] for r in trained if r.get("rejected")},
-        "coordinator_restarts": restarts,
+        "log_gaps": gaps,
         "model_bytes": rows[-1]["model_bytes"],
     }
     out = Path(args.out)

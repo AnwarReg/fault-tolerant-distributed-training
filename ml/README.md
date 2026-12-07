@@ -115,6 +115,9 @@ Waiting keeps accuracy flat but costs time. Skipping is nearly free at 10% slow 
 0.100 +- 0.000 (all three seeds collapse to chance). This is the clearest result: without
 screening, corrupted updates destroy the model.
 
+**Two workers** (simulator, DiLoCo H=50, seed 0, to match the two-laptop run): 1000 steps per
+worker 0.655, 2000 steps 0.720. The real two-laptop run scored 0.653 at 1000 steps.
+
 **Single-machine baseline** (`baseline.py`, 3 seeds): 2000 steps 0.694 +- 0.007, 8000 steps
 0.786 +- 0.009.
 
