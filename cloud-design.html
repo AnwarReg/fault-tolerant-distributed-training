@@ -8,18 +8,16 @@
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&amp;family=IBM+Plex+Sans:wght@400;500;600&amp;family=IBM+Plex+Mono:wght@500;600&amp;display=swap" rel="stylesheet">
   <style>
     :root {
-      color-scheme: light dark;
-      --page: light-dark(#ffffff, #0d1117);
-      --card: light-dark(#f4f6f9, #161b24);
-      --ink: light-dark(#131722, #e9edf5);
-      --muted: light-dark(#646b7a, #9aa3b5);
-      --line: light-dark(#e3e6ec, #262d3a);
-      --accent: light-dark(#1f4fd8, #7ea4ff);
-      --hero: light-dark(#1f4fd8, #1a3a9e);
+      color-scheme: dark;
+      --page: #0d1117;
+      --card: #161b24;
+      --ink: #e9edf5;
+      --muted: #9aa3b5;
+      --line: #262d3a;
+      --accent: #7ea4ff;
+      --hero: #1a3a9e;
       --pad: max(5vw, 16px);
     }
-    :root[data-theme="light"] { color-scheme: light; }
-    :root[data-theme="dark"] { color-scheme: dark; }
 
     * { box-sizing: border-box; min-width: 0; }
     body {
@@ -53,7 +51,6 @@
     nav { position: sticky; top: 0; z-index: 2; background: var(--page); border-bottom: 1px solid var(--line); }
     .jump { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 14px; padding: 11px 0; font-size: .875rem; }
     .jump a { color: var(--ink); text-decoration: none; border-bottom: 2px solid var(--accent); }
-    .jump button { margin-left: auto; padding: 4px 10px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; cursor: pointer; }
 
     /* The diagram follows the request path and reads in the same order on phones. */
     .flow {
@@ -113,7 +110,7 @@
     }
     @media print {
       main { width: 100%; }
-      header { padding-top: 0; background: white; color: black; }
+      header { padding-top: 0; }
       nav { display: none; }
       .panel { break-inside: avoid; }
     }
@@ -134,7 +131,6 @@
         <a href="#connect">Worker identity</a>
         <a href="#round">Training and recovery</a>
         <a href="#result">Cloud test</a>
-        <button id="theme" type="button">Light / dark</button>
     </div>
   </nav>
 
@@ -263,15 +259,5 @@
       <p>These runs verified normal training. Worker stop-and-rejoin and coordinator recovery remain separate cloud tests.</p>
     </section>
   </main>
-  <script>
-    // Start with the system preference and let the presenter change it for the room.
-    const theme = document.getElementById("theme");
-    theme.addEventListener("click", () => {
-      const root = document.documentElement;
-      const current = root.dataset.theme ||
-        (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
-      root.dataset.theme = current === "dark" ? "light" : "dark";
-    });
-  </script>
 </body>
 </html>
