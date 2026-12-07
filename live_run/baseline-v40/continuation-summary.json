@@ -1,0 +1,44 @@
+{
+  "model_versions": 41,
+  "worker_updates": 79,
+  "rounds_with_one_update": {
+    "21": [
+      "s0-laptop-taha.safetensors"
+    ]
+  },
+  "last_logger_version": 40,
+  "observed_closed_versions": [
+    21,
+    22,
+    23,
+    24,
+    25,
+    26,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    36,
+    37,
+    38,
+    39,
+    40
+  ],
+  "dropped_in_continuation": {
+    "21": {
+      "dropped": [
+        "1"
+      ],
+      "included": {
+        "0": "laptop-taha"
+      }
+    }
+  },
+  "continuation_seconds": 94.0,
+  "round21_seconds_from_first_claim": 3.0
+}
