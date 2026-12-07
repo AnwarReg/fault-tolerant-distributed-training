@@ -1,0 +1,23 @@
+{
+ "summary": {
+  "final_version": 39,
+  "final_test_acc": 0.7194,
+  "rounds": 1,
+  "median_round_seconds": null,
+  "median_clean_round_seconds": null,
+  "median_step_seconds": {},
+  "rounds_with_dropped_slice": [],
+  "drop_round_wait_seconds": [],
+  "rejected": {},
+  "coordinator_restarts": [],
+  "model_bytes": 1428088
+ },
+ "rounds": [
+  {
+   "version": 39,
+   "test_acc": 0.7194,
+   "test_loss": 0.818,
+   "model_bytes": 1428088
+  }
+ ]
+}
